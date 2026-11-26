@@ -32,5 +32,32 @@ pub(crate) use resolution::{
     is_default_binding, reset_known_overrides, shortcut_keys_for,
 };
 
+use gpui::{KeyContext, Keystroke};
+
+use binding::normalize_key_name;
+use registry::ShortcutScope;
+use resolution::scope_allows;
+
+/// Display label for the two-stroke `Alt+T, Alt+T` terminal timestamp toggle.
+/// The sequence is handled by the keystroke interceptor, not the registry, so it
+/// is fixed rather than rebindable.
+pub(crate) const TERMINAL_TIMESTAMP_SEQUENCE_LABEL: &str = "Alt+T, Alt+T";
+
+/// True for a bare Alt+T keystroke (no other modifiers).
+pub(crate) fn is_alt_t_keystroke(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    modifiers.alt
+        && !modifiers.control
+        && !modifiers.platform
+        && !modifiers.shift
+        && !modifiers.function
+        && normalize_key_name(&keystroke.key) == "t"
+}
+
+/// Whether terminal-scoped shortcuts may run for the given key context stack.
+pub(crate) fn terminal_scope_allows(context_stack: &[KeyContext]) -> bool {
+    scope_allows(ShortcutScope::Terminal, context_stack)
+}
+
 #[cfg(test)]
 mod tests;

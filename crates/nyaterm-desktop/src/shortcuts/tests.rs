@@ -1020,3 +1020,30 @@ fn focus_alt_enter_yields_to_remote_input_and_preserves_custom_bindings(
         }
     }
 }
+
+#[test]
+fn alt_t_matcher_accepts_only_bare_alt_t() {
+    use super::is_alt_t_keystroke;
+    use gpui::{Keystroke, Modifiers};
+
+    let key = |modifiers: Modifiers, key: &str| Keystroke {
+        modifiers,
+        key: key.to_string(),
+        key_char: None,
+    };
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let ctrl_alt = Modifiers {
+        control: true,
+        ..alt
+    };
+    let alt_shift = Modifiers { shift: true, ..alt };
+
+    assert!(is_alt_t_keystroke(&key(alt, "t")));
+    assert!(!is_alt_t_keystroke(&key(ctrl_alt, "t")));
+    assert!(!is_alt_t_keystroke(&key(alt_shift, "t")));
+    assert!(!is_alt_t_keystroke(&key(alt, "r")));
+    assert!(!is_alt_t_keystroke(&key(Modifiers::default(), "t")));
+}

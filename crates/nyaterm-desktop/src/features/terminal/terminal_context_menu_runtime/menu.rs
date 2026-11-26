@@ -5,6 +5,7 @@ use super::quick_highlight::{
 use crate::features::terminal::state::TerminalContextWord;
 use crate::features::{NyaTermApp, session::SerialUploadProtocol};
 use crate::models::{AiPreparedRequest, NavItem, SettingsTab};
+use crate::shortcuts::TERMINAL_TIMESTAMP_SEQUENCE_LABEL;
 use gpui::Context;
 use nyaterm_core::{AiAction, AiContext};
 use nyaterm_recording::recording::{RecordingMode, RecordingStatus};
@@ -310,6 +311,8 @@ impl NyaTermApp {
         let clear_screen_session_id = session_id.clone();
         let clear_all_session_id = session_id.clone();
         let select_all_session_id = session_id.clone();
+        let timestamps_session_id = session_id.clone();
+        let show_timestamps = self.settings.summary().terminal_show_timestamps;
         items.extend([
             NyaMenuItem::separator(),
             NyaMenuItem::action(t!("terminalCtx.clearScreen"))
@@ -424,6 +427,13 @@ impl NyaTermApp {
                         this.activate_workspace_pane(local_mode_session_id.clone(), cx);
                         this.toggle_terminal_local_mode(cx);
                     }
+                })),
+            NyaMenuItem::action(t!("settings.showTimestamps"))
+                .shortcut(TERMINAL_TIMESTAMP_SEQUENCE_LABEL)
+                .checked(show_timestamps)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.activate_workspace_pane(timestamps_session_id.clone(), cx);
+                    this.toggle_terminal_timestamps(cx);
                 })),
             NyaMenuItem::separator(),
             NyaMenuItem::action(t!("terminalCtx.selectAll"))

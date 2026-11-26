@@ -1,4 +1,6 @@
-use gpui::{Context, Div, InteractiveElement, Stateful, Window};
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Div, InteractiveElement, KeyContext, Keystroke, Stateful, Window};
 
 use crate::features::NyaTermApp;
 use crate::models::{NavItem, StartupCommandAction};
@@ -76,6 +78,15 @@ impl NyaTermApp {
                     if !main_window && !editor_window {
                         return false;
                     }
+                    if main_window
+                        && this.handle_terminal_timestamp_sequence(
+                            &event.keystroke,
+                            &event.context_stack,
+                            cx,
+                        )
+                    {
+                        return true;
+                    }
                     let Some(invocation) = crate::shortcuts::resolve_shortcut_invocation(
                         &event.keystroke,
                         &event.context_stack,
@@ -99,6 +110,48 @@ impl NyaTermApp {
             }
         });
         self.shell.runtime.shortcut_interceptor = Some(subscription);
+    }
+
+    /// Handles the two-stroke `Alt+T, Alt+T` terminal timestamp toggle.
+    ///
+    /// The first Alt+T is held instead of reaching the shell. A second Alt+T within
+    /// the timeout toggles timestamps. Any other key first delivers the held Alt+T
+    /// (ESC t) to the session it was typed into, so readline's Alt+T keeps working.
+    /// Returns true when the keystroke was consumed.
+    fn handle_terminal_timestamp_sequence(
+        &mut self,
+        keystroke: &Keystroke,
+        context_stack: &[KeyContext],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        const SEQUENCE_TIMEOUT: Duration = Duration::from_millis(1000);
+        // ESC followed by 't' is how a terminal encodes Alt+T.
+        const ALT_T_BYTES: [u8; 2] = [0x1b, b't'];
+
+        if let Some((session_id, started_at)) = self.shell.runtime.pending_terminal_alt_t.take() {
+            if !crate::shortcuts::terminal_scope_allows(context_stack) {
+                // Focus moved out of the terminal (dialog, text field): drop the held key.
+                return false;
+            }
+            if started_at.elapsed() <= SEQUENCE_TIMEOUT
+                && crate::shortcuts::is_alt_t_keystroke(keystroke)
+            {
+                self.toggle_terminal_timestamps(cx);
+                return true;
+            }
+            // The sequence did not complete: deliver the held Alt+T, then let the
+            // current key start a new sequence or run normally.
+            self.send_terminal_input_to_session(session_id, ALT_T_BYTES.to_vec(), cx);
+        }
+
+        if crate::shortcuts::is_alt_t_keystroke(keystroke)
+            && crate::shortcuts::terminal_scope_allows(context_stack)
+            && let Some(session_id) = self.session.active_id().map(str::to_owned)
+        {
+            self.shell.runtime.pending_terminal_alt_t = Some((session_id, Instant::now()));
+            return true;
+        }
+        false
     }
 
     fn execute_editor_font_shortcut(&mut self, id: ShortcutId, cx: &mut Context<Self>) -> bool {
