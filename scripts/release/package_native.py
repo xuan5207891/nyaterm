@@ -109,6 +109,9 @@ PREVIEW_IDENTITY = PackageIdentity(
 )
 
 # SemVer 2.0: prerelease numeric identifiers cannot have leading zeroes.
+FOUR_PART_VERSION = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+)
 SEMVER = re.compile(
     r"(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)"
     r"(?:-(?P<pre>(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
@@ -206,10 +209,24 @@ def validate_version(raw: str, expected: str | None = None) -> str:
     return version
 
 
+def display_version(version: str) -> str:
+    """Render numeric Cargo build metadata as a fourth release component."""
+    parsed = parse_version(version)
+    metadata = version.partition("+")[2]
+    if parsed.group("pre") is None and metadata.isascii() and metadata.isdecimal():
+        return f"{parsed.group('major')}.{parsed.group('minor')}.{parsed.group('patch')}.{int(metadata)}"
+    return version
+
+
 def validate_artifact_version(raw: str) -> str:
     """Validate a public filename label without changing package metadata."""
     value = raw.strip()
     if value == "main-snapshot":
+        return value
+    if FOUR_PART_VERSION.fullmatch(value):
+        parts = [int(part) for part in value.split(".")]
+        if any(part > 65535 for part in parts):
+            raise ValueError(f"artifact version component exceeds 65535: {value}")
         return value
     return validate_version(value)
 
@@ -236,7 +253,11 @@ def artifact_names(target: str, version: str) -> set[str]:
 
 def includes_windows_msi(artifact_version: str) -> bool:
     label = validate_artifact_version(artifact_version)
-    return label != "main-snapshot" and parse_version(label).group("pre") is None
+    if label == "main-snapshot":
+        return False
+    if FOUR_PART_VERSION.fullmatch(label):
+        return True
+    return parse_version(label).group("pre") is None
 
 
 def windows_msi_version(version: str) -> str:
@@ -354,12 +375,14 @@ def copy_android_resources(destination: Path, target: str) -> list[Path]:
     return prepare_android.write_resource_manifest(destination, target)
 
 
-def copy_release_documents(destination: Path, version: str) -> None:
+def copy_release_documents(
+    destination: Path, version: str, *, version_label: str | None = None
+) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     completion_licenses = ROOT_DIR / "crates/nyaterm-core/assets/completion"
     documents = [LICENSE_PATH, completion_licenses / "NOTICE.txt", completion_licenses / "LICENSE.carapace", completion_licenses / "LICENSE.nucleo"]
     (destination / "LICENSE").write_text("\n\n".join(path.read_text(encoding="utf-8") for path in documents), encoding="utf-8")
-    (destination / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+    (destination / "VERSION").write_text(f"{version_label or version}\n", encoding="utf-8")
 
 
 def reset_output() -> None:
@@ -381,10 +404,13 @@ def archive_zip(source: Path, destination: Path) -> None:
 
 def windows_numeric_version(version: str) -> str:
     parsed = parse_version(version)
-    # Keep in step with nyaterm-app/build.rs. Build metadata never contributes;
-    # a final numeric prerelease identifier distinguishes preview releases.
+    # Keep in step with nyaterm-app/build.rs. Numeric build metadata can carry
+    # the fourth component of a stable Windows file/product version.
     prerelease = parsed.group("pre")
-    revision = prerelease.rsplit(".", 1)[-1] if prerelease else ""
+    metadata = version.partition("+")[2]
+    revision = metadata if metadata.isascii() and metadata.isdecimal() else ""
+    if not revision:
+        revision = prerelease.rsplit(".", 1)[-1] if prerelease else ""
     numeric = [int(parsed.group(key)) for key in ("major", "minor", "patch")]
     numeric.append(int(revision) if revision.isascii() and revision.isdecimal() else 0)
     if any(part > 65535 for part in numeric):
@@ -422,7 +448,7 @@ def create_windows_packages(
     placeholder = portable_root / windows_portable.LAYOUT["data_placeholder"]
     placeholder.parent.mkdir()
     placeholder.touch()
-    copy_release_documents(portable_root, version)
+    copy_release_documents(portable_root, version, version_label=display_version(version))
     expected = set(windows_portable.payload_files(info.target)) | {
         windows_portable.LAYOUT["data_placeholder"]
     }
@@ -440,7 +466,7 @@ def create_windows_packages(
     shutil.copy2(binary, installer_root / "NyaTerm.exe")
     installer_helpers = copy_helpers(installer_root, info.target)
     installer_conpty = copy_conpty(installer_root, info.target)
-    copy_release_documents(installer_root, version)
+    copy_release_documents(installer_root, version, version_label=display_version(version))
     shutil.copy2(ICON_DIR / "icon.ico", installer_root / "icon.ico")
 
     nsis_indent = "\n" + " " * 14
@@ -524,8 +550,8 @@ def create_windows_packages(
             VIProductVersion "{windows_numeric_version(version)}"
             VIFileVersion "{windows_numeric_version(version)}"
             VIAddVersionKey "ProductName" "{identity.display_name}"
-            VIAddVersionKey "ProductVersion" "{version}"
-            VIAddVersionKey "FileVersion" "{version}"
+            VIAddVersionKey "ProductVersion" "{display_version(version)}"
+            VIAddVersionKey "FileVersion" "{display_version(version)}"
             VIAddVersionKey "FileDescription" "{identity.display_name} native GPUI terminal"
             VIAddVersionKey "LegalCopyright" "Copyright Kang"
 
@@ -554,7 +580,7 @@ def create_windows_packages(
               {document_install}
               System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
               WriteRegStr HKCU "{identity.windows_uninstall_key}" "DisplayName" "{identity.display_name}"
-              WriteRegStr HKCU "{identity.windows_uninstall_key}" "DisplayVersion" "{version}"
+              WriteRegStr HKCU "{identity.windows_uninstall_key}" "DisplayVersion" "{display_version(version)}"
               WriteRegStr HKCU "{identity.windows_uninstall_key}" "DisplayIcon" "$INSTDIR\NyaTerm.exe"
               WriteRegStr HKCU "{identity.windows_uninstall_key}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
               CreateDirectory "$SMPROGRAMS\{identity.display_name}"
@@ -962,8 +988,9 @@ def main() -> None:
     version = validate_version(
         os.environ.get("NYATERM_VERSION", expected_version), expected_version
     )
+    default_artifact_version = display_version(version) if info.os_name == "windows" else version
     artifact_version = validate_artifact_version(
-        os.environ.get("NYATERM_ARTIFACT_VERSION", version)
+        os.environ.get("NYATERM_ARTIFACT_VERSION", default_artifact_version)
     )
     if info.os_name == "windows" and includes_windows_msi(artifact_version):
         windows_msi_version(version)

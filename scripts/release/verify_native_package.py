@@ -153,7 +153,7 @@ def verify_windows_application_version(path: Path, version: str) -> None:
         "FileDescription": "NyaTerm",
         "ProductName": "NyaTerm",
         "FileVersion": numeric,
-        "ProductVersion": version,
+        "ProductVersion": package_native.display_version(version),
     }
     for prefix in ("File", "Product"):
         for part, value in zip(("Major", "Minor", "Build", "Private"), numeric.split(".")):
@@ -363,8 +363,9 @@ def verify_windows_portable(path: Path, target: str, version: str) -> None:
         if missing:
             raise RuntimeError(f"{path.name} is missing: {', '.join(sorted(missing))}")
         packaged_version = archive.read(f"{root}/VERSION").decode("utf-8").strip()
-        if packaged_version != version:
-            raise RuntimeError(f"{path.name} contains version {packaged_version}, expected {version}")
+        expected_version = package_native.display_version(version)
+        if packaged_version != expected_version:
+            raise RuntimeError(f"{path.name} contains version {packaged_version}, expected {expected_version}")
         verify_native_resources(lambda name: archive.read(f"{root}/{name}"), target,
                                 names=[item.filename.removeprefix(root + "/") for item in archive.infolist() if not item.is_dir()])
         binaries = {name: archive.read(f"{root}/{name}") for name in executables}
@@ -421,8 +422,8 @@ def verify_windows_installer_script(content: str, version: str) -> None:
         f'VIProductVersion "{package_native.windows_numeric_version(version)}"',
         f'VIFileVersion "{package_native.windows_numeric_version(version)}"',
         f'VIAddVersionKey "ProductName" "{identity.display_name}"',
-        f'VIAddVersionKey "ProductVersion" "{version}"',
-        f'VIAddVersionKey "FileVersion" "{version}"',
+        f'VIAddVersionKey "ProductVersion" "{package_native.display_version(version)}"',
+        f'VIAddVersionKey "FileVersion" "{package_native.display_version(version)}"',
         f'VIAddVersionKey "FileDescription" "{identity.display_name} native GPUI terminal"',
         r'!define MUI_FINISHPAGE_RUN "$INSTDIR\NyaTerm.exe"',
         f'!define MUI_FINISHPAGE_RUN_TEXT "Launch {identity.display_name}"',
@@ -506,7 +507,8 @@ def verify_windows_installer(path: Path, target: str, version: str) -> None:
         }
         names = {candidate.name for candidate in files.values()}
         version_files = list(output.rglob("VERSION"))
-        if len(version_files) != 1 or version_files[0].read_text(encoding="utf-8").strip() != version:
+        expected_version = package_native.display_version(version)
+        if len(version_files) != 1 or version_files[0].read_text(encoding="utf-8").strip() != expected_version:
             raise RuntimeError(f"{path.name} contains the wrong installed version")
         required = {"NyaTerm.exe", "LICENSE", "VERSION", "Uninstall.exe"}
         required.update(helper_filenames(target))
@@ -663,7 +665,7 @@ def verify_windows_msi(path: Path, target: str, version: str) -> None:
         payload = {relative: root / "payload" / "File" / file_id for relative, file_id in files.items()}
         if any(not file.is_file() for file in payload.values()):
             raise RuntimeError("MSI is missing embedded payload files")
-        if payload["VERSION"].read_text(encoding="utf-8").strip() != version:
+        if payload["VERSION"].read_text(encoding="utf-8").strip() != package_native.display_version(version):
             raise RuntimeError("MSI contains the wrong installed version")
         machine = {"x64": 0x8664, "arm64": 0xAA64}[package_native.target_info(target).arch]
         for name in ("NyaTerm.exe", *helper_filenames(target)):
