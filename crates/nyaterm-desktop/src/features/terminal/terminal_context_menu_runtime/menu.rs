@@ -143,6 +143,7 @@ impl NyaTermApp {
         let clear_sc = shortcut("terminal.clear", "Ctrl+L");
         let select_all_sc = shortcut("terminal.selectAll", "Ctrl+Shift+A");
         let local_mode_sc = shortcut("terminal.localMode", "Ctrl+Enter");
+        let pane_fullscreen_sc = shortcut("view.togglePaneFocus", "Ctrl+Shift+Enter");
         let recording_sc = shortcut("terminal.recording.toggle", "Ctrl+Shift+R");
         let mut items = Vec::new();
         let mut groups = std::collections::BTreeMap::new();
@@ -487,6 +488,18 @@ impl NyaTermApp {
                     })),
             ],
         );
+        let pane_fullscreen_session_id = session_id.clone();
+        let pane_fullscreen = self.shell.pane_focus_mode();
+        groups.insert(
+            "pane_fullscreen",
+            vec![NyaMenuItem::action(t!("terminalCtx.paneFullscreen"))
+                .shortcut(pane_fullscreen_sc)
+                .checked(pane_fullscreen)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.activate_workspace_pane(pane_fullscreen_session_id.clone(), cx);
+                    this.toggle_pane_focus_mode(cx);
+                }))],
+        );
         items.extend([NyaMenuItem::action(t!("terminalCtx.selectAll"))
             .icon("icons/menu/select-all.svg")
             .shortcut(select_all_sc)
@@ -511,7 +524,7 @@ impl NyaTermApp {
                         "quick_command" | "online_search" | "ai" | "translate" => 0,
                         "serial_upload" | "clear" => 1,
                         "automation" | "recording" => 2,
-                        "highlight" | "local_mode" | "timestamps" | "encoding" => 3,
+                        "highlight" | "local_mode" | "timestamps" | "pane_fullscreen" | "encoding" => 3,
                         _ => 4,
                     };
                     if previous_group != Some(category) {
@@ -934,6 +947,7 @@ mod tests {
                 "Keyword Highlight…",
                 "Toggle local mode",
                 "Show Timestamps",
+                "Pane Fullscreen",
                 "",
                 "Customize…",
             ]
@@ -954,6 +968,7 @@ mod tests {
                 "Keyword Highlight…",
                 "Toggle local mode",
                 "Show Timestamps",
+                "Pane Fullscreen",
                 "",
                 "Customize…",
             ]

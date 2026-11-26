@@ -189,8 +189,40 @@ impl NyaTermApp {
         let Some(root) = self.shell.workspace_pane_root(&tab_root).cloned() else {
             return self.workspace_session_content(session_id, cx);
         };
+        self.workspace_tab_pane_tree_content(tab_root, root, None, cx)
+    }
+
+    /// Renders one pane from its owning tab's pane tree while retaining tab-level
+    /// notices and tmux controls. Used by pane fullscreen so a tab group's other
+    /// panes do not remain visible beside the focused pane.
+    pub(super) fn workspace_tab_focused_pane_content(
+        &mut self,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let tab_root = self.tab_root_for_session(&session_id);
+        let Some(root) = self.shell.workspace_pane_root(&tab_root).cloned() else {
+            return self.workspace_session_content(session_id, cx);
+        };
+        if !root.contains_session(&session_id) {
+            return self.workspace_session_content(session_id, cx);
+        }
+        self.workspace_tab_pane_tree_content(tab_root, root, Some(session_id), cx)
+    }
+
+    fn workspace_tab_pane_tree_content(
+        &mut self,
+        tab_root: String,
+        root: WorkspacePaneNode,
+        focused_pane: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let host_is_hidden = !root.session_ids().iter().any(|id| id == &tab_root);
-        let tree = self.render_workspace_pane_node(root, cx);
+        let tree_node = match focused_pane {
+            Some(session_id) => WorkspacePaneNode::leaf(session_id),
+            None => root,
+        };
+        let tree = self.render_workspace_pane_node(tree_node, cx);
         let mut area = div()
             .size_full()
             .flex_1()

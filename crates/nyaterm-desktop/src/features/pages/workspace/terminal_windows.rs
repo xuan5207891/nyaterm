@@ -24,7 +24,7 @@ impl NyaTermApp {
                 tab_ids,
             } => {
                 let active = active_tab_id.or_else(|| tab_ids.first().cloned());
-                self.render_terminal_group(id, active, cx)
+                self.render_terminal_group(id, active, None, cx)
             }
             TerminalWindowNode::Split {
                 id,
@@ -103,14 +103,15 @@ impl NyaTermApp {
     }
 
     #[inline(never)]
-    fn render_terminal_group(
+    pub(super) fn render_terminal_group(
         &mut self,
         id: String,
         active: Option<String>,
+        pane_focus_session: Option<String>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let strip = self.session_tab_strip_for_group(Some(id.clone()), cx);
-        let content = self.terminal_group_content(&id, active, cx);
+        let content = self.terminal_group_content(&id, active, pane_focus_session, cx);
         let app = cx.weak_entity();
         let measure_id = id.clone();
         let measurement = canvas(
@@ -144,11 +145,33 @@ impl NyaTermApp {
             .into_any_element()
     }
 
+    /// Renders only the tab group that holds `session_id`, with its tab strip, for
+    /// pane fullscreen. Returns `None` when the session is not in a tab-window
+    /// group, so the caller falls back to the single-pane view.
+    pub(super) fn pane_focus_terminal_group(
+        &mut self,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let tree = self.shell.terminal_window_tree()?;
+        // Secondary panes are not independent tabs in the terminal-window tree;
+        // resolve their owning tab before looking up the group that hosts it.
+        let tab_root = self.tab_root_for_session(session_id);
+        let key = crate::models::WorkspaceTabId::Session(tab_root).layout_key();
+        let leaf = tree.leaf_for_tab(&key)?.to_string();
+        let (tabs, active_tab) = tree.leaf_tabs(&leaf)?;
+        let active = active_tab
+            .map(str::to_owned)
+            .or_else(|| tabs.first().cloned());
+        Some(self.render_terminal_group(leaf, active, Some(session_id.to_string()), cx))
+    }
+
     #[inline(never)]
     fn terminal_group_content(
         &mut self,
         group: &str,
         active: Option<String>,
+        pane_focus_session: Option<String>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let pending_here = self.current_terminal_group().as_deref() == Some(group);
@@ -158,6 +181,8 @@ impl NyaTermApp {
             self.pending_workspace_state().into_any_element()
         } else if pending_here && self.session.start_has_active_failed() {
             self.failed_workspace_state(cx).into_any_element()
+        } else if let Some(session_id) = pane_focus_session {
+            self.workspace_tab_focused_pane_content(session_id, cx)
         } else if let Some(active) = &active {
             match crate::models::WorkspaceTabId::from_layout_key(active) {
                 crate::models::WorkspaceTabId::Session(id) => {

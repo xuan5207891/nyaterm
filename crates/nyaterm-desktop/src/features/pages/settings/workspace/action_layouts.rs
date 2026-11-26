@@ -35,6 +35,7 @@ fn action_label(id: &str) -> String {
         "highlight" => "terminalCtx.keywordHighlight",
         "local_mode" => "settings.shortcutLabels.localMode",
         "timestamps" => "settings.showTimestamps",
+        "pane_fullscreen" => "terminalCtx.paneFullscreen",
         "encoding" => "terminalCtx.encoding",
         "extensions" => "settings.actionLayoutExtensions",
         _ => return id.to_owned(),

@@ -6,7 +6,10 @@ use nyaterm_core::{AiExecutionProfile, test_support::TestTempDir};
 use nyaterm_transport::LocalSessionConfig;
 
 use crate::features::{NyaTermApp, test_support::app_with_visible_local_session};
-use crate::models::{SessionLaunchConfig, SessionRuntimeMetadata, TabDockEdge, TabDockZone};
+use crate::models::{
+    SessionLaunchConfig, SessionRuntimeMetadata, TabDockEdge, TabDockZone, TerminalWindowNode,
+    WorkspacePaneNode, WorkspaceSplitDirection,
+};
 
 struct DockingFixture {
     app: Entity<NyaTermApp>,
@@ -224,4 +227,84 @@ fn tab_drag_clears_preview_outside_content_and_on_cancellation_then_can_merge_in
         assert_eq!(tree.leaf_ids().len(), 2);
         assert_eq!(tree.leaf_for_tab("a"), tree.leaf_for_tab("c"));
     });
+}
+
+#[test]
+fn pane_fullscreen_keeps_owner_tab_group_and_renders_only_focused_pane() {
+    let root = TestTempDir::new("nyaterm-pane-focus-tab-group");
+    let mut cx = TestAppContext::single();
+    let _test_app_cleanup = crate::test_support::TestAppCleanup::new(&cx);
+    let app = app_with_visible_local_session(&mut cx, root.path(), "a");
+    app.update(&mut cx, |app, cx| {
+        app.sync_component_theme(cx);
+        app.session.mark_restore_complete();
+        app.shell.set_workspace_pane_layout_restored(true);
+        app.shell.complete_terminal_windows_restore();
+        let metadata = app.session.metadata("a").unwrap().clone();
+        for id in ["b", "c"] {
+            app.session.register_session_metadata(id, metadata.clone());
+            app.terminal
+                .seed_session_view(id.into(), String::new(), "UTF-8");
+        }
+
+        app.reconcile_terminal_windows();
+        // Model the settled layout: b is a secondary pane of tab a, while c
+        // remains a sibling tab in a's group. Install pane ownership only after
+        // tab reconciliation so the fixture matches the live restored state.
+        app.shell
+            .restore_terminal_window_tree(Some(TerminalWindowNode::Leaf {
+                id: "group-a-c".into(),
+                active_tab_id: Some("a".into()),
+                tab_ids: vec!["a".into(), "c".into()],
+            }));
+        app.shell.insert_workspace_pane_root(
+            "a".into(),
+            WorkspacePaneNode::Split {
+                id: "pane-split".into(),
+                direction: WorkspaceSplitDirection::Vertical,
+                ratio_percent: 50,
+                first: Box::new(WorkspacePaneNode::leaf("a")),
+                second: Box::new(WorkspacePaneNode::leaf("b")),
+            },
+        );
+    });
+
+    let fixture_app = app.clone();
+    let (_, cx) = cx.add_window_view(move |_, cx| {
+        cx.observe(&fixture_app, |_, _, cx| cx.notify()).detach();
+        DockingFixture { app: fixture_app }
+    });
+
+    for focused in ["a", "b"] {
+        app.update(cx, |app, cx| {
+            app.activate_workspace_pane(focused.to_string(), cx);
+            app.shell.set_pane_focus_mode(true);
+            cx.notify();
+        });
+        draw(cx);
+        let (focused_bounds, other_bounds, other) = if focused == "a" {
+            (
+                cx.debug_bounds("workspace-leaf-a"),
+                cx.debug_bounds("workspace-leaf-b"),
+                "b",
+            )
+        } else {
+            (
+                cx.debug_bounds("workspace-leaf-b"),
+                cx.debug_bounds("workspace-leaf-a"),
+                "a",
+            )
+        };
+        assert!(
+            focused_bounds.is_some(),
+            "focused pane {focused} should be rendered"
+        );
+        assert!(
+            other_bounds.is_none(),
+            "non-focused pane {other} should be hidden in pane fullscreen"
+        );
+        assert!(cx.debug_bounds("session-tab-a").is_some());
+        assert!(cx.debug_bounds("session-tab-c").is_some());
+        assert!(cx.debug_bounds("session-tab-b").is_none());
+    }
 }

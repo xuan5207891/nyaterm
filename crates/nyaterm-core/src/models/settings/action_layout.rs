@@ -213,6 +213,7 @@ impl ActionSurface {
                 "highlight",
                 "local_mode",
                 "timestamps",
+                "pane_fullscreen",
                 "encoding",
                 "extensions",
             ],
@@ -321,6 +322,7 @@ mod tests {
             .visible(ActionSurface::TerminalMenu.catalog());
         assert_eq!(visible.iter().filter(|id| **id == "encoding").count(), 1);
         assert_eq!(visible[0], "local_mode");
+        assert!(visible.contains(&"pane_fullscreen"));
         assert!(!visible.contains(&"ai"));
         assert_eq!(
             serde_json::to_value(layouts).unwrap()["terminal_menu"],
