@@ -191,6 +191,128 @@ mod tests {
     }
 
     #[test]
+    fn window_close_button_action_decides_whether_the_close_button_asks() {
+        // (action, confirm_on_close, expect a dialog, expect immediate shutdown)
+        let cases = [
+            // Prompt always asks first, even with a session open.
+            (
+                nyaterm_core::WindowCloseButtonAction::Prompt,
+                true,
+                true,
+                false,
+            ),
+            // Direct with session confirmation off closes straight away.
+            (
+                nyaterm_core::WindowCloseButtonAction::Direct,
+                false,
+                false,
+                true,
+            ),
+            // Direct keeps the existing session prompt when it is enabled.
+            (
+                nyaterm_core::WindowCloseButtonAction::Direct,
+                true,
+                true,
+                false,
+            ),
+        ];
+        for (action, confirm_on_close, expect_dialog, expect_shutdown) in cases {
+            let mut cx = TestAppContext::single();
+            let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
+            let root = TestTempDir::new("nyaterm-window-close-button");
+            let app = app_with_visible_local_session(&mut cx, root.path(), "local");
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let observed = events.clone();
+            let _subscription = cx.update(|cx| {
+                cx.subscribe(&app, move |_, event: &AppLifecycleEvent, _| {
+                    observed.borrow_mut().push(*event);
+                })
+            });
+            app.update(&mut cx, |app, cx| {
+                app.sync_component_theme(cx);
+                app.settings.set_window_close_button_action(action);
+                if !confirm_on_close {
+                    app.settings.toggle_confirm_on_close();
+                }
+            });
+            let (_, cx) = cx.add_window_view(|window, cx| {
+                let view = cx.new(|_| EmptyView);
+                nyaterm_ui::nya_root(view, window, cx)
+            });
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| app.handle_window_close_request(window, cx));
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+                assert_eq!(
+                    window.has_active_nya_dialog(cx),
+                    expect_dialog,
+                    "dialog for {action:?} confirm_on_close={confirm_on_close}"
+                );
+            });
+            let shut_down = events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, AppLifecycleEvent::ShutdownRequested));
+            assert_eq!(
+                shut_down, expect_shutdown,
+                "shutdown for {action:?} confirm_on_close={confirm_on_close}"
+            );
+        }
+    }
+
+    #[test]
+    fn window_close_prompt_confirm_closes_without_a_second_session_prompt() {
+        let mut cx = TestAppContext::single();
+        let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
+        let root = TestTempDir::new("nyaterm-window-close-confirm");
+        let app = app_with_visible_local_session(&mut cx, root.path(), "local");
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let observed = events.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppLifecycleEvent, _| {
+                observed.borrow_mut().push(*event);
+            })
+        });
+        app.update(&mut cx, |app, cx| {
+            app.sync_component_theme(cx);
+            app.settings
+                .set_window_close_button_action(nyaterm_core::WindowCloseButtonAction::Prompt);
+            // Default is already true; nothing to change.
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| EmptyView);
+            nyaterm_ui::nya_root(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.handle_window_close_request(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        let confirm = cx
+            .debug_bounds("nya-dialog-action-button")
+            .expect("window close confirm");
+        cx.simulate_click(confirm.center(), Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            assert!(
+                !window.has_active_nya_dialog(cx),
+                "confirming must not open the session prompt again"
+            );
+        });
+        assert!(
+            events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, AppLifecycleEvent::ShutdownRequested))
+        );
+    }
+
+    #[test]
     fn quit_query_covers_ordinary_theme_and_submitting_changes_independently() {
         let mut cx = TestAppContext::single();
         let _cleanup = crate::test_support::TestAppCleanup::new(&cx);

@@ -24,9 +24,9 @@ use nyaterm_core::{
     AppSettingsSummary, CredentialCrypto, DEFAULT_RECORDING_PATH_TEMPLATE,
     DEFAULT_TERMINAL_TIMESTAMP_FORMAT, ExistingFileBehavior, FileManagerUiSettings,
     InternalEditorDisplay, RecordingMode, RecordingRotationPolicy, SearchEngineConfig,
-    TerminalRightClickAction, TransferBrowserViewMode, WorkspaceId, WorkspaceRestoreManifest,
-    WorkspaceRestoreState, WorkspaceSessionState, WorkspaceUiState, default_panel_open_mode,
-    default_search_engines, normalize_panel_open_mode,
+    TerminalRightClickAction, TransferBrowserViewMode, WindowCloseButtonAction, WorkspaceId,
+    WorkspaceRestoreManifest, WorkspaceRestoreState, WorkspaceSessionState, WorkspaceUiState,
+    default_panel_open_mode, default_search_engines, normalize_panel_open_mode,
 };
 
 /// Read-only provenance for startup; never serialized into user settings.
@@ -734,6 +734,13 @@ impl ConnectionStore {
             ),
             minimize_to_tray: json_bool(&value, &["general", "minimize_to_tray"], false),
             confirm_on_close: json_bool(&value, &["general", "confirm_on_close"], true),
+            window_close_button_action: json_path(
+                &value,
+                &["general", "window_close_button_action"],
+            )
+            .and_then(serde_json::Value::as_str)
+            .map(WindowCloseButtonAction::from_compat_value)
+            .unwrap_or_default(),
             connection_type_layout: json_path(&value, &["general", "connection_type_layout"])
                 .cloned()
                 .map(serde_json::from_value)
@@ -1895,6 +1902,16 @@ impl ConnectionStore {
             &mut value,
             &["general", "confirm_on_close"],
             serde_json::Value::Bool(settings.confirm_on_close),
+        );
+        set_nested_json_value(
+            &mut value,
+            &["general", "window_close_button_action"],
+            serde_json::Value::String(
+                settings
+                    .window_close_button_action
+                    .compat_value()
+                    .to_string(),
+            ),
         );
         set_nested_json_value(
             &mut value,

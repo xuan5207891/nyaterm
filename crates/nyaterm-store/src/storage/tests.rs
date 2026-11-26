@@ -3562,6 +3562,7 @@ fn save_general_and_diagnostics_settings_roundtrip() {
     summary.startup_restore_window_layout = false;
     summary.minimize_to_tray = true;
     summary.confirm_on_close = false;
+    summary.window_close_button_action = nyaterm_core::WindowCloseButtonAction::Direct;
     summary.open_new_connection_after_save = true;
     summary.language = "zh-CN".to_string();
     let saved = store.save_general_settings(&summary).expect("save general");
@@ -3569,6 +3570,10 @@ fn save_general_and_diagnostics_settings_roundtrip() {
     assert!(!saved.startup_restore_window_layout);
     assert!(saved.minimize_to_tray);
     assert!(!saved.confirm_on_close);
+    assert_eq!(
+        saved.window_close_button_action,
+        nyaterm_core::WindowCloseButtonAction::Direct
+    );
     assert!(saved.open_new_connection_after_save);
     assert_eq!(saved.language, "zh-CN");
 

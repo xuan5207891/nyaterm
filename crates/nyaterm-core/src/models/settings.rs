@@ -286,6 +286,34 @@ impl TerminalRightClickAction {
     }
 }
 
+/// What clicking the window's close control does.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowCloseButtonAction {
+    /// Close through the existing path; the session prompt follows
+    /// `confirm_on_close`.
+    #[default]
+    Direct,
+    /// Ask whether to close before anything else happens.
+    Prompt,
+}
+
+impl WindowCloseButtonAction {
+    pub fn from_compat_value(value: &str) -> Self {
+        match value {
+            "prompt" => Self::Prompt,
+            _ => Self::Direct,
+        }
+    }
+
+    pub const fn compat_value(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Prompt => "prompt",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum InternalEditorDisplay {
@@ -718,6 +746,10 @@ pub struct AppSettingsSummary {
     #[serde(default)]
     pub minimize_to_tray: bool,
     pub confirm_on_close: bool,
+    /// What clicking the window's close control does. Quit menus and other
+    /// close paths keep using `confirm_on_close`.
+    #[serde(default)]
+    pub window_close_button_action: WindowCloseButtonAction,
     /// When true, saving a newly created connection starts it immediately.
     /// Editing an existing connection is unaffected. Defaults off so existing
     /// data keeps saving without opening.
@@ -976,6 +1008,7 @@ impl Default for AppSettingsSummary {
             startup_restore_window_layout: true,
             minimize_to_tray: false,
             confirm_on_close: true,
+            window_close_button_action: WindowCloseButtonAction::Direct,
             open_new_connection_after_save: false,
             connection_type_layout: Default::default(),
             enable_screen_lock: false,

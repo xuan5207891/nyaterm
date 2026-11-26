@@ -103,6 +103,12 @@ impl SettingsFeatureState {
     pub(in crate::features) fn toggle_confirm_on_close(&mut self) {
         self.summary.confirm_on_close = !self.summary.confirm_on_close;
     }
+    pub(in crate::features) fn set_window_close_button_action(
+        &mut self,
+        action: nyaterm_core::WindowCloseButtonAction,
+    ) {
+        self.summary.window_close_button_action = action;
+    }
     pub(in crate::features) fn toggle_minimize_to_tray(&mut self) {
         self.summary.minimize_to_tray = !self.summary.minimize_to_tray;
     }

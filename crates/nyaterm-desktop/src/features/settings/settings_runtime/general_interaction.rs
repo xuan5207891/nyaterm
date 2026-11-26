@@ -206,6 +206,15 @@ impl NyaTermApp {
         self.save_general_settings(cx);
     }
 
+    pub(in crate::features) fn set_window_close_button_action(
+        &mut self,
+        action: nyaterm_core::WindowCloseButtonAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.set_window_close_button_action(action);
+        self.save_general_settings(cx);
+    }
+
     pub(in crate::features) fn toggle_minimize_to_tray(&mut self, cx: &mut Context<Self>) {
         self.settings.toggle_minimize_to_tray();
         self.save_general_settings(cx);

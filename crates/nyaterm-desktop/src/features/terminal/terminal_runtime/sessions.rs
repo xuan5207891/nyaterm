@@ -3,6 +3,7 @@ use rust_i18n::t;
 use std::time::Duration;
 
 use gpui::{Context, Window};
+use nyaterm_ui::NyaDialogWindowExt as _;
 
 use crate::features::formatting::{normalize_startup_command, short_id};
 use crate::features::shell::tray::minimize_window_if_supported;
@@ -468,16 +469,73 @@ impl NyaTermApp {
                 return;
             }
         }
-        self.handle_window_close_request_with_count(
-            self.session.ordered_sessions().len(),
+        match self.settings.summary().window_close_button_action {
+            // Direct is the existing close path: the session prompt still follows
+            // the "关闭时确认" setting, so current behaviour is unchanged.
+            nyaterm_core::WindowCloseButtonAction::Direct => {
+                let open_sessions = self.session.ordered_sessions().len();
+                self.handle_window_close_request_with_count(open_sessions, window, cx);
+            }
+            nyaterm_core::WindowCloseButtonAction::Prompt => {
+                self.open_window_close_confirm(window, cx);
+            }
+        }
+    }
+
+    /// Asks before the close button closes the window. Confirming runs the same
+    /// gates as any close, without a second session prompt.
+    fn open_window_close_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_nya_dialog(cx) {
+            return;
+        }
+        let open_sessions = self.session.ordered_sessions().len();
+        let description = if open_sessions > 0 {
+            format!(
+                "{}\n{}",
+                t!("dialog.windowCloseConfirmDesc"),
+                t!("dialog.windowCloseActiveSessions", count = open_sessions)
+            )
+        } else {
+            t!("dialog.windowCloseConfirmDesc").to_string()
+        };
+        self.open_confirm_dialog_with_cancel(
+            (
+                t!("dialog.windowCloseConfirm").to_string(),
+                description,
+                t!("dialog.windowCloseConfirmAction").to_string(),
+                true,
+                |_app, window, cx| {
+                    let app_entity = cx.entity();
+                    window.defer(cx, move |window, cx| {
+                        app_entity.update(cx, |app, cx| {
+                            let open_sessions = app.session.ordered_sessions().len();
+                            app.close_window_after_gates(open_sessions, false, window, cx);
+                        });
+                    });
+                    true
+                },
+                |_, _| {},
+            ),
             window,
             cx,
         );
+        cx.notify();
     }
 
     pub(crate) fn handle_window_close_request_with_count(
         &mut self,
         open_sessions: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let confirm_sessions = self.settings.summary().confirm_on_close;
+        self.close_window_after_gates(open_sessions, confirm_sessions, window, cx);
+    }
+
+    fn close_window_after_gates(
+        &mut self,
+        open_sessions: usize,
+        confirm_sessions: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -508,7 +566,7 @@ impl NyaTermApp {
         if self.request_settings_quit_confirmation(open_sessions, window, cx) {
             return;
         }
-        if self.settings.summary().confirm_on_close && open_sessions > 0 {
+        if confirm_sessions && open_sessions > 0 {
             // Reuse the close-all confirmation as the quit-with-sessions gate.
             // A title-bar close control can also produce the native window-close
             // callback, so retain the existing modal rather than stacking a

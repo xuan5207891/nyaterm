@@ -413,6 +413,10 @@ impl NyaTermApp {
             }
             "appearance-cursor-style" => self.set_cursor_style(value, cx),
             "settings.general.language" => self.update_ui_language(value, cx),
+            "settings.general.window-close-button" => self.set_window_close_button_action(
+                nyaterm_core::WindowCloseButtonAction::from_compat_value(value),
+                cx,
+            ),
             "settings.general.header-status" => {
                 if value == "hidden" {
                     self.set_header_status_visible(false, cx);

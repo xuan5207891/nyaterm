@@ -159,6 +159,36 @@ impl SettingsPanel {
                             cx,
                         ))
                         .child(settings_search_item(
+                            "settings.windowCloseButton",
+                            settings_preference_row(
+                                palette,
+                                self.content_width,
+                                t!("settings.windowCloseButton"),
+                                Some(SharedString::from(t!("settings.windowCloseButtonDesc"))),
+                                self.settings_select_control(
+                                    "settings.general.window-close-button",
+                                    vec![
+                                        NyaSelectOption::new(
+                                            "prompt",
+                                            t!("settings.windowCloseButtonPrompt"),
+                                        ),
+                                        NyaSelectOption::new(
+                                            "direct",
+                                            t!("settings.windowCloseButtonDirect"),
+                                        ),
+                                    ],
+                                    self.settings
+                                        .summary()
+                                        .window_close_button_action
+                                        .compat_value(),
+                                    false,
+                                    cx,
+                                ),
+                            )
+                            .into_any_element(),
+                            cx,
+                        ))
+                        .child(settings_search_item(
                             "settings.openNewConnectionAfterSave",
                             settings_preference_toggle_row(
                                 palette,
