@@ -194,6 +194,15 @@ impl NyaTermApp {
         cx.notify();
     }
 
+    /// Enters or leaves the in-app pane fullscreen. This only changes what the
+    /// workspace renders; the window, menu bar and taskbar are left alone.
+    pub(in crate::features) fn toggle_pane_focus_mode(&mut self, cx: &mut Context<Self>) {
+        self.shell
+            .set_pane_focus_mode(!self.shell.pane_focus_mode());
+        self.sync_terminal_frame_snapshot_priority();
+        cx.notify();
+    }
+
     pub(in crate::features) fn split_workspace_with_duplicate(
         &mut self,
         direction: WorkspaceSplitDirection,

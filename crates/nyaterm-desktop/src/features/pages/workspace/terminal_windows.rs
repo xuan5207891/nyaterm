@@ -103,7 +103,7 @@ impl NyaTermApp {
     }
 
     #[inline(never)]
-    fn render_terminal_group(
+    pub(super) fn render_terminal_group(
         &mut self,
         id: String,
         active: Option<String>,
@@ -142,6 +142,24 @@ impl NyaTermApp {
             })
             .child(content)
             .into_any_element()
+    }
+
+    /// Renders only the tab group that holds `session_id`, with its tab strip, for
+    /// pane fullscreen. Returns `None` when the session is not in a tab-window
+    /// group, so the caller falls back to the single-pane view.
+    pub(super) fn pane_focus_terminal_group(
+        &mut self,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let tree = self.shell.terminal_window_tree()?;
+        let key = crate::models::WorkspaceTabId::Session(session_id.to_string()).layout_key();
+        let leaf = tree.leaf_for_tab(&key)?.to_string();
+        let (tabs, active_tab) = tree.leaf_tabs(&leaf)?;
+        let active = active_tab
+            .map(str::to_owned)
+            .or_else(|| tabs.first().cloned());
+        Some(self.render_terminal_group(leaf, active, cx))
     }
 
     #[inline(never)]

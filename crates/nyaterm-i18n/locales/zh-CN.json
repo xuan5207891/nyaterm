@@ -4982,6 +4982,7 @@
     "ruleGlobalImpact": "全局规则会影响所有继承这些规则的会话。",
     "ruleReload": "重新加载规则",
     "keywordHighlight": "关键词高亮...",
+    "paneFullscreen": "分屏全屏",
     "keywordHighlightTitle": "关键词高亮",
     "sessionRules": "会话规则",
     "globalRules": "全局规则",

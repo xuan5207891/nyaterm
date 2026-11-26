@@ -4982,6 +4982,7 @@
     "ruleGlobalImpact": "全域規則會影響所有繼承這些規則的工作階段。",
     "ruleReload": "重新載入規則",
     "keywordHighlight": "關鍵詞高亮...",
+    "paneFullscreen": "分割窗格全螢幕",
     "keywordHighlightTitle": "關鍵詞高亮",
     "sessionRules": "工作階段規則",
     "globalRules": "全域規則",

@@ -300,10 +300,7 @@ impl NyaTermApp {
                         !crate::models::WorkspaceTabId::from_layout_key(&key).is_session()
                     })
                 {
-                    self.shell
-                        .set_pane_focus_mode(!self.shell.pane_focus_mode());
-                    self.sync_terminal_frame_snapshot_priority();
-                    cx.notify();
+                    self.toggle_pane_focus_mode(cx);
                 }
             }
             ShortcutId::OpenLayoutMenu => {

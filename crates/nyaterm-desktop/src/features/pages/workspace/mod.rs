@@ -77,16 +77,21 @@ impl NyaTermApp {
                             })),
                     ),
             );
-            return workspace.child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .child(measurement)
-                    .child(self.workspace_terminal_area(cx)),
-            );
+            // The bottom panel (send-command bar, quick commands) stays usable in
+            // pane fullscreen, so it is rendered below the focused pane as usual.
+            return workspace
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .flex()
+                        .child(measurement)
+                        .child(self.workspace_terminal_area(cx)),
+                )
+                .child(self.bottom_panel_resize_handle(cx))
+                .child(self.bottom_panel_view(cx));
         }
         if show_tab_strip {
             workspace = workspace.child(self.session_tab_strip(cx));
@@ -148,10 +153,13 @@ impl NyaTermApp {
             return self.empty_workspace_state(cx).into_any_element();
         }
         if self.shell.pane_focus_mode() {
-            return self.render_workspace_pane_node(
-                WorkspacePaneNode::leaf(self.session.active_id_owned().unwrap()),
-                cx,
-            );
+            let active_id = self.session.active_id_owned().unwrap();
+            // A session inside a tab-window group keeps that group's tab strip,
+            // so its sibling tabs stay switchable. Other split windows stay hidden.
+            if let Some(group) = self.pane_focus_terminal_group(&active_id, cx) {
+                return group;
+            }
+            return self.render_workspace_pane_node(WorkspacePaneNode::leaf(active_id), cx);
         }
         let active_id = self.session.active_id_owned().unwrap();
         div()

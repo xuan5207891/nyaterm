@@ -4982,6 +4982,7 @@
     "ruleGlobalImpact": "As regras globais afetam todas as sessões que as herdam.",
     "ruleReload": "Recarregar regras",
     "keywordHighlight": "Destaque de palavra-chave...",
+    "paneFullscreen": "Tela cheia do painel",
     "keywordHighlightTitle": "Destaque de palavra-chave",
     "sessionRules": "Regras da Sessão",
     "globalRules": "Regras Globais",

@@ -4982,6 +4982,7 @@
     "ruleGlobalImpact": "전역 규칙은 이를 상속하는 모든 세션에 적용됩니다.",
     "ruleReload": "규칙 다시 불러오기",
     "keywordHighlight": "키워드 강조...",
+    "paneFullscreen": "분할 창 전체 화면",
     "keywordHighlightTitle": "키워드 강조",
     "sessionRules": "세션 규칙",
     "globalRules": "전역 규칙",

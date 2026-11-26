@@ -4982,6 +4982,7 @@
     "ruleGlobalImpact": "Les règles globales affectent toutes les sessions qui en héritent.",
     "ruleReload": "Recharger les règles",
     "keywordHighlight": "Surlignage des mots-clés...",
+    "paneFullscreen": "Plein écran du volet",
     "keywordHighlightTitle": "Surlignage des mots-clés",
     "sessionRules": "Règles de session",
     "globalRules": "Règles globales",

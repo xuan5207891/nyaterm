@@ -4982,6 +4982,7 @@
     "ruleGlobalImpact": "Global rules affect every session that inherits them.",
     "ruleReload": "Reload rules",
     "keywordHighlight": "Keyword Highlight...",
+    "paneFullscreen": "Pane Fullscreen",
     "keywordHighlightTitle": "Keyword Highlight",
     "sessionRules": "Session Rules",
     "globalRules": "Global Rules",

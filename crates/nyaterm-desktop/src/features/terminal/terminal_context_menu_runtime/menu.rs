@@ -143,6 +143,7 @@ impl NyaTermApp {
         let clear_sc = shortcut("terminal.clear", "Ctrl+L");
         let select_all_sc = shortcut("terminal.selectAll", "Ctrl+Shift+A");
         let local_mode_sc = shortcut("terminal.localMode", "Ctrl+Enter");
+        let pane_fullscreen_sc = shortcut("view.togglePaneFocus", "Ctrl+Shift+Enter");
         let recording_sc = shortcut("terminal.recording.toggle", "Ctrl+Shift+R");
         let mut items = Vec::new();
 
@@ -313,6 +314,8 @@ impl NyaTermApp {
         let select_all_session_id = session_id.clone();
         let timestamps_session_id = session_id.clone();
         let show_timestamps = self.settings.summary().terminal_show_timestamps;
+        let pane_fullscreen_session_id = session_id.clone();
+        let pane_fullscreen = self.shell.pane_focus_mode();
         items.extend([
             NyaMenuItem::separator(),
             NyaMenuItem::action(t!("terminalCtx.clearScreen"))
@@ -434,6 +437,13 @@ impl NyaTermApp {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.activate_workspace_pane(timestamps_session_id.clone(), cx);
                     this.toggle_terminal_timestamps(cx);
+                })),
+            NyaMenuItem::action(t!("terminalCtx.paneFullscreen"))
+                .shortcut(pane_fullscreen_sc)
+                .checked(pane_fullscreen)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.activate_workspace_pane(pane_fullscreen_session_id.clone(), cx);
+                    this.toggle_pane_focus_mode(cx);
                 })),
             NyaMenuItem::separator(),
             NyaMenuItem::action(t!("terminalCtx.selectAll"))
@@ -777,6 +787,8 @@ mod tests {
                 "",
                 "Keyword Highlight...",
                 "Toggle local mode",
+                "Show Timestamps",
+                "Pane Fullscreen",
                 "",
                 "Select All",
             ]
@@ -796,6 +808,8 @@ mod tests {
                 "",
                 "Keyword Highlight...",
                 "Toggle local mode",
+                "Show Timestamps",
+                "Pane Fullscreen",
                 "",
                 "Select All",
             ]

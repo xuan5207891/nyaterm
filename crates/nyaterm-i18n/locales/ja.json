@@ -4982,6 +4982,7 @@
     "ruleGlobalImpact": "グローバルルールは、それを継承するすべてのセッションに適用されます。",
     "ruleReload": "ルールを再読み込み",
     "keywordHighlight": "キーワードハイライト...",
+    "paneFullscreen": "ペインを全画面表示",
     "keywordHighlightTitle": "キーワードハイライト",
     "sessionRules": "セッションルール",
     "globalRules": "グローバルルール",
