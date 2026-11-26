@@ -1,6 +1,6 @@
 use super::{
     TERMINAL_INPUT_LATENCY_WINDOW, TERMINAL_USER_SCROLL_ACTIVE_WINDOW,
-    lost_mouse_report_release_button, mouse_report_allowed_by_alt,
+    lost_mouse_report_release_button, mouse_report_allowed_by_alt, terminal_alt_t_bytes_for_mode,
     terminal_cursor_position_changed, terminal_cursor_visible_for_display_offset,
     terminal_input_latency_active, terminal_key_bytes_for_mode,
     terminal_live_action_link_enrichment_allowed, terminal_mouse_report_button,
@@ -155,6 +155,43 @@ fn terminal_selection_visual_is_isolated_to_its_owner_session() {
         terminal_selection_for_session(Some(selection), None, Some("right"), "right"),
         Some(selection)
     );
+}
+
+#[test]
+fn delayed_alt_t_replay_uses_kitty_press_and_release_or_legacy_meta_bytes() {
+    let keystroke = gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+        key: "t".into(),
+        key_char: Some("t".into()),
+    };
+
+    assert_eq!(
+        terminal_alt_t_bytes_for_mode(
+            &keystroke,
+            TerminalKeyMode {
+                alt_as_meta: true,
+                ..Default::default()
+            }
+        ),
+        b"\x1bt"
+    );
+    assert_eq!(
+        terminal_alt_t_bytes_for_mode(&keystroke, TerminalKeyMode::default()),
+        b"\x1bt"
+    );
+
+    let kitty = terminal_alt_t_bytes_for_mode(
+        &keystroke,
+        TerminalKeyMode {
+            kitty_keyboard_disambiguate: true,
+            kitty_keyboard_report_event_types: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(kitty, b"\x1b[116;3:1u\x1b[116;3:3u");
 }
 
 fn key_event(key: &str, key_char: Option<&str>, modifiers: gpui::Modifiers) -> KeyDownEvent {

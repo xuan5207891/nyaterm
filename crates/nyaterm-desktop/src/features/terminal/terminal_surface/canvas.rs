@@ -827,10 +827,14 @@ impl NyaTermApp {
                         this.handle_terminal_surface_key_down(event, window, cx);
                     }))
                     .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
-                        if this.terminal.input.focus.is_focused(window)
-                            && this.send_terminal_key_release_event(event, terminal_capslock(window), cx)
-                        {
-                            cx.stop_propagation();
+                        if this.terminal.input.focus.is_focused(window) {
+                            if this.terminal_timestamp_alt_t_key_up(&event.keystroke) {
+                                cx.stop_propagation();
+                                return;
+                            }
+                            if this.send_terminal_key_release_event(event, terminal_capslock(window), cx) {
+                                cx.stop_propagation();
+                            }
                         }
                     }))
                     // Empty-workspace bootstrap actions stay available when no session is selected.

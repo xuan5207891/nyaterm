@@ -1,5 +1,8 @@
-use gpui::{Context, Div, InteractiveElement, Stateful, Window};
+use std::time::{Duration, Instant};
 
+use gpui::{Context, Div, InteractiveElement, KeyContext, Keystroke, Stateful, Window};
+
+use super::runtime_state::PendingTerminalAltT;
 use crate::features::NyaTermApp;
 use crate::models::{NavItem, StartupCommandAction};
 use crate::shortcuts::{
@@ -16,6 +19,30 @@ use crate::shortcuts::{
     ToggleRightSidebar, ToggleWorkspaceFocus, UploadFile, ZoomIn, ZoomOut,
 };
 use nyaterm_core::models::workspace_layout::BaseLayoutMode;
+
+const TERMINAL_TIMESTAMP_SEQUENCE_TIMEOUT: Duration = Duration::from_millis(1000);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RepeatedAltTPendingAction {
+    KeepPending,
+    ReplayPending,
+    DropPending,
+}
+
+fn repeated_alt_t_pending_action(
+    in_terminal: bool,
+    same_session: bool,
+    binding_occupied: bool,
+    within_timeout: bool,
+) -> RepeatedAltTPendingAction {
+    if !in_terminal || !same_session {
+        RepeatedAltTPendingAction::DropPending
+    } else if !binding_occupied && within_timeout {
+        RepeatedAltTPendingAction::KeepPending
+    } else {
+        RepeatedAltTPendingAction::ReplayPending
+    }
+}
 
 fn shortcut_interceptor_dispatches(id: ShortcutId) -> bool {
     // In the pinned GPUI fork, stopping an interceptor skips the keymap but
@@ -44,6 +71,7 @@ impl NyaTermApp {
             let handled = app
                 .update(cx, |this, cx| {
                     if this.security.screen_locked() {
+                        this.clear_pending_terminal_timestamp_sequence();
                         return false;
                     }
                     // Interceptors run before GPUI's keymap, so this is the only place
@@ -85,12 +113,48 @@ impl NyaTermApp {
                     if main_window && this.try_focus_security_search(&event.keystroke, window, cx) {
                         return true;
                     }
-                    if main_window
-                        && let Some(target) = this
-                            .commands
-                            .shortcut_registry
-                            .resolve(&event.keystroke, &event.context_stack)
-                    {
+                    let command_target = main_window
+                        .then(|| {
+                            this.commands
+                                .shortcut_registry
+                                .resolve(&event.keystroke, &event.context_stack)
+                        })
+                        .flatten();
+                    let invocation = (main_window || editor_window)
+                        .then(|| {
+                            crate::shortcuts::resolve_shortcut_invocation(
+                                &event.keystroke,
+                                &event.context_stack,
+                                cx,
+                            )
+                        })
+                        .flatten();
+                    let binding_occupied = command_target.is_some() || invocation.is_some();
+                    let in_terminal = crate::shortcuts::terminal_scope_allows(&event.context_stack);
+                    let is_alt_t = crate::shortcuts::is_alt_t_keystroke(&event.keystroke);
+                    let repeated_alt_t = main_window
+                        && in_terminal
+                        && is_alt_t
+                        && this.shell.runtime.terminal_alt_t_key_down
+                        && this.shell.runtime.terminal_alt_t_key_consumed;
+                    if main_window && in_terminal && is_alt_t {
+                        this.shell.runtime.terminal_alt_t_key_down = true;
+                    }
+                    let timestamp_sequence_handled = main_window
+                        && this.handle_terminal_timestamp_sequence(
+                            &event.keystroke,
+                            &event.context_stack,
+                            binding_occupied,
+                            repeated_alt_t,
+                            cx,
+                        );
+                    if timestamp_sequence_handled {
+                        if in_terminal && is_alt_t {
+                            this.shell.runtime.terminal_alt_t_key_consumed = true;
+                        }
+                        return true;
+                    }
+                    if let Some(target) = command_target {
                         match target {
                             CommandShortcutTarget::QuickCommand(id) => {
                                 this.apply_quick_command_by_id(&id, false, cx)
@@ -111,11 +175,7 @@ impl NyaTermApp {
                         }
                         return true;
                     }
-                    let Some(invocation) = crate::shortcuts::resolve_shortcut_invocation(
-                        &event.keystroke,
-                        &event.context_stack,
-                        cx,
-                    ) else {
+                    let Some(invocation) = invocation else {
                         return false;
                     };
                     // The child editor has no workspace keymap. Resolve only its
@@ -134,6 +194,181 @@ impl NyaTermApp {
             }
         });
         self.shell.runtime.shortcut_interceptor = Some(subscription);
+    }
+
+    /// Handles the two-stroke `Alt+T, Alt+T` terminal timestamp toggle.
+    ///
+    /// A bare first stroke is held for one second. If the sequence is not completed,
+    /// it is replayed to the originating session. Existing shortcut bindings always
+    /// win over this sequence, and leaving terminal focus discards the held stroke.
+    /// Returns true when the keystroke was consumed.
+    fn handle_terminal_timestamp_sequence(
+        &mut self,
+        keystroke: &Keystroke,
+        context_stack: &[KeyContext],
+        binding_occupied: bool,
+        repeated_alt_t: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let in_terminal = crate::shortcuts::terminal_scope_allows(context_stack);
+        let is_alt_t = crate::shortcuts::is_alt_t_keystroke(keystroke);
+        let active_session_id = self.session.active_id().map(str::to_owned);
+
+        if repeated_alt_t {
+            if let Some(pending) = self.shell.runtime.pending_terminal_alt_t.take() {
+                let same_session =
+                    active_session_id.as_deref() == Some(pending.session_id.as_str());
+                match repeated_alt_t_pending_action(
+                    in_terminal,
+                    same_session,
+                    binding_occupied,
+                    pending.started_at.elapsed() <= TERMINAL_TIMESTAMP_SEQUENCE_TIMEOUT,
+                ) {
+                    RepeatedAltTPendingAction::KeepPending => {
+                        self.shell.runtime.pending_terminal_alt_t = Some(pending);
+                        return true;
+                    }
+                    RepeatedAltTPendingAction::ReplayPending => {
+                        self.forward_pending_terminal_alt_t(pending, cx);
+                    }
+                    RepeatedAltTPendingAction::DropPending => {}
+                }
+            }
+            // Interceptors omit `KeyDownEvent::is_held`, so use the physical key-up
+            // to distinguish this repeat. Consume all repeats of a stroke already
+            // claimed by the sequence, including those arriving after its timeout.
+            return true;
+        }
+
+        if let Some(pending) = self.shell.runtime.pending_terminal_alt_t.take() {
+            if !in_terminal {
+                // Do not replay a terminal key into a dialog or another input field.
+                return false;
+            }
+            let same_session = active_session_id.as_deref() == Some(pending.session_id.as_str());
+            if same_session
+                && !binding_occupied
+                && is_alt_t
+                && pending.started_at.elapsed() <= TERMINAL_TIMESTAMP_SEQUENCE_TIMEOUT
+            {
+                self.toggle_terminal_timestamps(cx);
+                return true;
+            }
+            if same_session {
+                self.forward_pending_terminal_alt_t(pending, cx);
+            }
+        }
+
+        if in_terminal
+            && !binding_occupied
+            && is_alt_t
+            && let Some(session_id) = active_session_id
+        {
+            self.start_pending_terminal_alt_t(session_id, keystroke.clone(), cx);
+            return true;
+        }
+        false
+    }
+
+    fn start_pending_terminal_alt_t(
+        &mut self,
+        session_id: String,
+        keystroke: Keystroke,
+        cx: &mut Context<Self>,
+    ) {
+        self.shell.runtime.terminal_alt_t_sequence_generation = self
+            .shell
+            .runtime
+            .terminal_alt_t_sequence_generation
+            .wrapping_add(1);
+        let generation = self.shell.runtime.terminal_alt_t_sequence_generation;
+        self.shell.runtime.pending_terminal_alt_t = Some(PendingTerminalAltT {
+            session_id,
+            keystroke,
+            started_at: Instant::now(),
+            generation,
+        });
+        Self::arm_terminal_timestamp_timeout(generation, TERMINAL_TIMESTAMP_SEQUENCE_TIMEOUT, cx);
+    }
+
+    fn arm_terminal_timestamp_timeout(generation: u64, delay: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.expire_pending_terminal_alt_t(generation, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn expire_pending_terminal_alt_t(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(pending) = self.shell.runtime.pending_terminal_alt_t.as_ref() else {
+            return;
+        };
+        if pending.generation != generation {
+            return;
+        }
+        let remaining =
+            TERMINAL_TIMESTAMP_SEQUENCE_TIMEOUT.saturating_sub(pending.started_at.elapsed());
+        if !remaining.is_zero() {
+            Self::arm_terminal_timestamp_timeout(generation, remaining, cx);
+            return;
+        }
+
+        let pending = self
+            .shell
+            .runtime
+            .pending_terminal_alt_t
+            .take()
+            .expect("pending Alt+T was checked above");
+        if self.terminal.input_focus_is_active()
+            && !self.security.screen_locked()
+            && self.session.active_id() == Some(pending.session_id.as_str())
+        {
+            self.forward_pending_terminal_alt_t(pending, cx);
+        }
+    }
+
+    fn forward_pending_terminal_alt_t(
+        &mut self,
+        pending: PendingTerminalAltT,
+        cx: &mut Context<Self>,
+    ) {
+        let bytes = self.terminal_alt_t_bytes_for_session(&pending.session_id, &pending.keystroke);
+        self.send_terminal_input_to_session(pending.session_id, bytes, cx);
+    }
+
+    /// Discard a delayed stroke while preserving physical key tracking. Session
+    /// switches may happen before the key-up, and repeats must stay consumed.
+    pub(in crate::features) fn discard_pending_terminal_timestamp_sequence(&mut self) {
+        self.shell.runtime.pending_terminal_alt_t = None;
+    }
+
+    pub(in crate::features) fn clear_pending_terminal_timestamp_sequence(&mut self) {
+        self.discard_pending_terminal_timestamp_sequence();
+        self.shell.runtime.terminal_alt_t_key_down = false;
+        self.shell.runtime.terminal_alt_t_key_consumed = false;
+    }
+
+    /// Whether a held Alt+T was typed into one of the given sessions.
+    pub(in crate::features) fn pending_terminal_alt_t_matches(&self, sessions: &[String]) -> bool {
+        self.shell
+            .runtime
+            .pending_terminal_alt_t
+            .as_ref()
+            .is_some_and(|pending| sessions.iter().any(|id| id == &pending.session_id))
+    }
+
+    pub(in crate::features) fn terminal_timestamp_alt_t_key_up(
+        &mut self,
+        keystroke: &Keystroke,
+    ) -> bool {
+        if !keystroke.key.eq_ignore_ascii_case("t") {
+            return false;
+        }
+
+        self.shell.runtime.terminal_alt_t_key_down = false;
+        std::mem::take(&mut self.shell.runtime.terminal_alt_t_key_consumed)
     }
 
     fn execute_editor_font_shortcut(&mut self, id: ShortcutId, cx: &mut Context<Self>) -> bool {
@@ -500,7 +735,33 @@ impl NyaTermApp {
 mod tests {
     use crate::shortcuts::ShortcutId;
 
-    use super::shortcut_interceptor_dispatches;
+    use super::{
+        RepeatedAltTPendingAction, repeated_alt_t_pending_action, shortcut_interceptor_dispatches,
+    };
+
+    #[test]
+    fn repeated_alt_t_does_not_complete_a_timestamp_sequence() {
+        assert_eq!(
+            repeated_alt_t_pending_action(true, true, false, true),
+            RepeatedAltTPendingAction::KeepPending,
+        );
+        assert_eq!(
+            repeated_alt_t_pending_action(true, true, false, false),
+            RepeatedAltTPendingAction::ReplayPending,
+        );
+        assert_eq!(
+            repeated_alt_t_pending_action(true, true, true, true),
+            RepeatedAltTPendingAction::ReplayPending,
+        );
+        assert_eq!(
+            repeated_alt_t_pending_action(false, true, false, true),
+            RepeatedAltTPendingAction::DropPending,
+        );
+        assert_eq!(
+            repeated_alt_t_pending_action(true, false, false, true),
+            RepeatedAltTPendingAction::DropPending,
+        );
+    }
 
     #[test]
     fn terminal_clear_is_dispatched_only_by_the_keymap() {

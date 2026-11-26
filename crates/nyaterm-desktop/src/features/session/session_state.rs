@@ -391,6 +391,10 @@ impl NyaTermApp {
         let previous_session_id = self.session.active_id_owned();
         let switching_sessions = previous_session_id.as_deref() != Some(session_id);
         if switching_sessions {
+            // A delayed Alt+T belongs to the session where it was typed. Do not
+            // let its timeout replay into that session after the user switches
+            // away and back before the timer fires.
+            self.discard_pending_terminal_timestamp_sequence();
             if let Some(previous) = previous_session_id.as_deref() {
                 self.revoke_rdp_clipboard(Some(previous), cx);
             }

@@ -3,7 +3,9 @@ use crate::models::recording::ExecutionRecordingEvent;
 use crate::terminal::{
     TerminalKeyMode, terminal_key_bytes_with_mode, terminal_key_release_bytes_with_mode,
 };
-use gpui::{Context, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Window};
+use gpui::{
+    Context, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseMoveEvent, MouseUpEvent, Window,
+};
 use nyaterm_core::{
     TerminalMouseReportEligibility, TerminalWireWriteKind, terminal_input_fanout_status,
     terminal_mouse_report_should_send, terminal_wire_write_disposition,
@@ -1892,6 +1894,7 @@ impl NyaTermApp {
         }
         self.terminal.input.focus_active = focused;
         if !focused {
+            self.clear_pending_terminal_timestamp_sequence();
             self.clear_terminal_composition(cx);
             if let Some(view) = self
                 .session
@@ -2068,6 +2071,21 @@ impl NyaTermApp {
         self.terminal_key_press_bytes(session_id, event, gpui::Capslock::default())
     }
 
+    /// Encode a held Alt+T that the shortcut interceptor delayed. Keep the
+    /// session's negotiated Kitty keyboard mode, including a matching release;
+    /// fall back to the legacy ESC+t encoding when Meta is disabled and no Kitty
+    /// mode claims the key.
+    pub(in crate::features) fn terminal_alt_t_bytes_for_session(
+        &self,
+        session_id: &str,
+        keystroke: &Keystroke,
+    ) -> Vec<u8> {
+        terminal_alt_t_bytes_for_mode(
+            keystroke,
+            self.terminal_key_mode_for_session(Some(session_id)),
+        )
+    }
+
     fn terminal_key_press_bytes(
         &self,
         session_id: Option<&str>,
@@ -2111,6 +2129,27 @@ impl NyaTermApp {
         mode.kitty_keyboard_caps_lock = capslock.on;
         terminal_key_release_bytes_with_mode(event, mode)
     }
+}
+
+pub(super) fn terminal_alt_t_bytes_for_mode(
+    keystroke: &Keystroke,
+    mode: TerminalKeyMode,
+) -> Vec<u8> {
+    let event = KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    let mut bytes = terminal_key_bytes_for_mode(&event, mode).unwrap_or_else(|| vec![0x1b, b't']);
+    if let Some(release) = terminal_key_release_bytes_with_mode(
+        &KeyUpEvent {
+            keystroke: keystroke.clone(),
+        },
+        mode,
+    ) {
+        bytes.extend(release);
+    }
+    bytes
 }
 
 pub(super) fn terminal_key_bytes_for_mode(

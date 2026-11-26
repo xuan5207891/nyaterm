@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui::Subscription;
+use gpui::{Keystroke, Subscription};
 
 use crate::models::event_wake::{ANY_INTEREST, EventWake};
 
@@ -15,6 +15,17 @@ pub(super) struct ShellRuntimeState {
     /// Application shortcut dispatch must not depend on the focused element's
     /// action ancestry. This subscription owns the single main-window interceptor.
     pub(super) shortcut_interceptor: Option<Subscription>,
+    /// First stroke of the `Alt+T, Alt+T` terminal timestamp sequence. It is held
+    /// with the session it was typed into until the second stroke arrives, the
+    /// timeout expires, or another key forwards it to that session.
+    pub(super) pending_terminal_alt_t: Option<PendingTerminalAltT>,
+    /// Tracks the physical Alt+T key until its KeyUp reaches the terminal.
+    /// Keystroke interceptors omit `KeyDownEvent::is_held`, so this distinguishes
+    /// OS key-repeat events from a deliberate second tap.
+    pub(super) terminal_alt_t_key_down: bool,
+    /// The current physical Alt+T key-down was consumed by the timestamp sequence.
+    pub(super) terminal_alt_t_key_consumed: bool,
+    pub(super) terminal_alt_t_sequence_generation: u64,
     pub(super) session_event_backlog_active: bool,
     pub(super) session_event_queued_events: usize,
     pub(super) session_event_queued_output_bytes: usize,
@@ -92,6 +103,13 @@ pub(super) struct ShellRuntimeState {
     drop_hover_clock_armed: bool,
 }
 
+pub(super) struct PendingTerminalAltT {
+    pub(super) session_id: String,
+    pub(super) keystroke: Keystroke,
+    pub(super) started_at: Instant,
+    pub(super) generation: u64,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::features) struct ShellPersistenceDirty {
     open_tabs: bool,
@@ -119,6 +137,10 @@ impl Default for ShellRuntimeState {
             shortcut_interceptor: None,
             #[cfg(all(windows, not(test)))]
             attention_request: None,
+            pending_terminal_alt_t: None,
+            terminal_alt_t_key_down: false,
+            terminal_alt_t_key_consumed: false,
+            terminal_alt_t_sequence_generation: 0,
             session_event_backlog_active: false,
             session_event_queued_events: 0,
             session_event_queued_output_bytes: 0,

@@ -34,6 +34,7 @@ fn action_label(id: &str) -> String {
         "recording" => "terminalCtx.recordingLogs",
         "highlight" => "terminalCtx.keywordHighlight",
         "local_mode" => "settings.shortcutLabels.localMode",
+        "timestamps" => "settings.showTimestamps",
         "encoding" => "terminalCtx.encoding",
         "extensions" => "settings.actionLayoutExtensions",
         _ => return id.to_owned(),

@@ -5,6 +5,7 @@ use super::quick_highlight::{
 use crate::features::terminal::state::TerminalContextWord;
 use crate::features::{NyaTermApp, session::SerialUploadProtocol};
 use crate::models::{AiPreparedRequest, NavItem, SettingsTab};
+use crate::shortcuts::TERMINAL_TIMESTAMP_SEQUENCE_LABEL;
 use gpui::Context;
 use nyaterm_core::{AiAction, AiContext};
 use nyaterm_recording::recording::{RecordingMode, RecordingStatus};
@@ -472,6 +473,20 @@ impl NyaTermApp {
                     })),
             ],
         );
+        let timestamps_session_id = session_id.clone();
+        let show_timestamps = self.settings.summary().terminal_show_timestamps;
+        groups.insert(
+            "timestamps",
+            vec![
+                NyaMenuItem::action(t!("settings.showTimestamps"))
+                    .shortcut(TERMINAL_TIMESTAMP_SEQUENCE_LABEL)
+                    .checked(show_timestamps)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.activate_workspace_pane(timestamps_session_id.clone(), cx);
+                        this.toggle_terminal_timestamps(cx);
+                    })),
+            ],
+        );
         items.extend([NyaMenuItem::action(t!("terminalCtx.selectAll"))
             .icon("icons/menu/select-all.svg")
             .shortcut(select_all_sc)
@@ -496,7 +511,7 @@ impl NyaTermApp {
                         "quick_command" | "online_search" | "ai" | "translate" => 0,
                         "serial_upload" | "clear" => 1,
                         "automation" | "recording" => 2,
-                        "highlight" | "local_mode" | "encoding" => 3,
+                        "highlight" | "local_mode" | "timestamps" | "encoding" => 3,
                         _ => 4,
                     };
                     if previous_group != Some(category) {
@@ -918,6 +933,7 @@ mod tests {
                 "",
                 "Keyword Highlight…",
                 "Toggle local mode",
+                "Show Timestamps",
                 "",
                 "Customize…",
             ]
@@ -937,6 +953,7 @@ mod tests {
                 "",
                 "Keyword Highlight…",
                 "Toggle local mode",
+                "Show Timestamps",
                 "",
                 "Customize…",
             ]

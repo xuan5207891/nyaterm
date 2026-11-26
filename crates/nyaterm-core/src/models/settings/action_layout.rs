@@ -212,6 +212,7 @@ impl ActionSurface {
                 "recording",
                 "highlight",
                 "local_mode",
+                "timestamps",
                 "encoding",
                 "extensions",
             ],

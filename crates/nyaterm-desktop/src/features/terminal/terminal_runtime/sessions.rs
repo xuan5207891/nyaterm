@@ -230,6 +230,10 @@ impl NyaTermApp {
         if self.tmux.has_host(&session_id) && !close_ids.contains(&session_id) {
             close_ids.insert(0, session_id.clone());
         }
+        // A held Alt+T must never replay into a session that is going away.
+        if self.pending_terminal_alt_t_matches(&close_ids) {
+            self.discard_pending_terminal_timestamp_sequence();
+        }
         let was_active = self
             .session
             .active_id()
