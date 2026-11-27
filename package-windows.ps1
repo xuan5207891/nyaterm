@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-交互式构建 NyaTerm Windows x64 免安装包或可安装包。
+交互式选择并构建 NyaTerm Windows x64 免安装包、可安装包或全部产物。
 
 .DESCRIPTION
 可交互选择包型和版本，也可通过参数指定。四段版本号（例如 2.0.8.1126）会转换为 Cargo 版本格式 2.0.8+1126。
@@ -8,14 +8,14 @@
 稳定版安装包会生成安装 EXE 和 MSI；预发布版不生成 MSI。
 
 .PARAMETER PackageType
-包型：portable 表示免安装 ZIP；installer 表示可安装包。省略时会交互询问。
+包型：portable 表示免安装 ZIP；installer 表示可安装包；all 表示两者。省略时可交互选择多个产物。
 
 .PARAMETER Version
 可选版本号。支持 Cargo SemVer，也支持四段式 x.y.z.n；省略时会交互询问，直接回车则保留当前版本。
 
 .EXAMPLE
 .\package-windows.ps1
-交互选择包型和版本。
+交互选择一个或多个包型和版本。
 
 .EXAMPLE
 .\package-windows.ps1 -PackageType portable -Version 2.0.8.1126
@@ -25,12 +25,16 @@
 .\package-windows.ps1 -PackageType installer -Version 2.0.8.1126
 构建 2.0.8.1126 版本的 Windows x64 可安装包。
 
+.EXAMPLE
+.\package-windows.ps1 -PackageType all -Version 2.0.8.1126
+构建 2.0.8.1126 版本的 Windows x64 免安装包和可安装包。
+
 .NOTES
 打包需要项目所需的 Rust、Python 和 Windows 打包工具已安装并可用。脚本本身不会自动还原已更新的版本文件。
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('portable', 'installer')]
+    [ValidateSet('portable', 'installer', 'all')]
     [string]$PackageType,
 
     [string]$Version
@@ -46,17 +50,34 @@ if (-not (Test-Path -LiteralPath $bumpScript -PathType Leaf) -or
     throw "Packaging scripts were not found under: $repoRoot"
 }
 
-if (-not $PackageType) {
+$selectedPackageTypes = @()
+if ($PackageType) {
+    if ($PackageType -eq 'all') {
+        $selectedPackageTypes = @('portable', 'installer')
+    } else {
+        $selectedPackageTypes = @($PackageType)
+    }
+} else {
     Write-Host ''
-    Write-Host 'Choose the Windows x64 package type:'
-    Write-Host '  1. Portable (免安装 ZIP)'
-    Write-Host '  2. Installer (可安装 EXE; stable versions also produce MSI)'
-    while (-not $PackageType) {
-        $choice = Read-Host 'Enter 1 or 2'
-        switch ($choice.Trim()) {
-            '1' { $PackageType = 'portable' }
-            '2' { $PackageType = 'installer' }
-            default { Write-Warning 'Please enter 1 or 2.' }
+    Write-Host '请选择要打包的 Windows x64 产物（可输入多个数字，以逗号分隔）：'
+    Write-Host '  1. 免安装包（Portable ZIP）'
+    Write-Host '  2. 可安装包（Setup EXE；稳定版同时生成 MSI）'
+    Write-Host '  3. 全部产物（1 + 2）'
+    while ($selectedPackageTypes.Count -eq 0) {
+        $selection = Read-Host '请输入选项，例如 1 或 1,2'
+        $choices = @($selection -split '[,，]' | ForEach-Object { $_.Trim() })
+        $invalidChoices = @($choices | Where-Object { $_ -notin @('1', '2', '3') })
+        if ($choices.Count -eq 0 -or $choices -contains '' -or $invalidChoices.Count -gt 0) {
+            Write-Warning '输入无效，请使用 1、2、3，并用逗号分隔多个选项。'
+            continue
+        }
+
+        if ($choices -contains '3' -or ($choices -contains '1' -and $choices -contains '2')) {
+            $selectedPackageTypes = @('portable', 'installer')
+        } elseif ($choices -contains '1') {
+            $selectedPackageTypes = @('portable')
+        } else {
+            $selectedPackageTypes = @('installer')
         }
     }
 }
@@ -72,7 +93,7 @@ if (-not $versionMatch.Success) {
 $currentVersion = $versionMatch.Groups[1].Value
 
 if (-not $PSBoundParameters.ContainsKey('Version')) {
-    $Version = Read-Host "Version (Enter keeps current $currentVersion; e.g. 2.0.8.1126)"
+    $Version = Read-Host "请输入版本号（直接回车保留当前版本 $currentVersion，例如 2.0.8.1126）"
 }
 
 $cargoVersion = $currentVersion
@@ -112,7 +133,7 @@ foreach ($name in $envNames) {
     $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 try {
-    Write-Host "==> Selected package: $PackageType"
+    Write-Host "==> Selected packages: $($selectedPackageTypes -join ', ')"
     Write-Host "==> Cargo release version: $cargoVersion"
     Write-Host 'If this differs from the current version, Cargo.toml and Cargo.lock will be updated.'
 
@@ -126,11 +147,15 @@ try {
 
     $env:NYATERM_VERSION = $cargoVersion
     Remove-Item Env:NYATERM_ARTIFACT_VERSION -ErrorAction SilentlyContinue
-    $env:NYATERM_WINDOWS_PACKAGE = $PackageType
     $packageArgs = @($pythonPrefix) + @($packageScript, 'x86_64-pc-windows-msvc')
-    & $python.Source @packageArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "Packaging failed (exit code $LASTEXITCODE). Check the build output above."
+    foreach ($selectedType in $selectedPackageTypes) {
+        $env:NYATERM_WINDOWS_PACKAGE = $selectedType
+        Write-Host ''
+        Write-Host "==> Building $selectedType package(s)..."
+        & $python.Source @packageArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "Packaging $selectedType failed (exit code $LASTEXITCODE). Check the build output above."
+        }
     }
 
     Write-Host ''
