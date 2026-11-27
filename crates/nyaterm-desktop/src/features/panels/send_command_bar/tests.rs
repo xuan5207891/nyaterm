@@ -154,20 +154,22 @@ fn command_panel_keeps_editor_and_action_inside_empty_workspace_at_all_sizes() {
                     })
                     .unwrap();
                 let footer = cx.debug_bounds("send-command.footer").unwrap();
-                let action = cx.debug_bounds("bottom-command-send").unwrap();
+                let send = cx.debug_bounds("bottom-command-send").unwrap();
+                let stop = cx.debug_bounds("bottom-command-stop").unwrap();
                 assert_eq!(controls.size.height, px(36.));
                 assert!(trigger_slot.top() - controls.top() >= px(2.));
                 assert!(controls.bottom() - trigger_slot.bottom() >= px(2.));
                 assert!(editor.origin.y >= controls.bottom());
                 assert!(editor.size.height >= px(32.));
                 assert!(editor.bottom() <= px(760.));
-                assert!(action.bottom() <= px(760.));
                 assert!(editor.bottom() <= footer.origin.y);
-                assert!(action.origin.y >= footer.origin.y);
-                assert!(action.origin.x >= footer.origin.x);
-                assert!(action.right() <= footer.right());
-                assert!(action.bottom() <= footer.bottom());
-                assert!(action.right() <= px(width));
+                // Send and stop lead the toolbar, in front of the target and tabs.
+                assert!(send.origin.x >= controls.origin.x);
+                assert!(send.origin.y >= controls.origin.y);
+                assert!(send.bottom() <= controls.bottom());
+                assert!(send.right() <= stop.origin.x);
+                assert!(stop.bottom() <= controls.bottom());
+                assert!(stop.right() <= px(width));
             }
         }
     }
@@ -630,15 +632,16 @@ fn command_send_tabs_keep_actions_visible_and_active_tab_reachable() {
                 cx.run_until_parked();
             }
             let footer = cx.debug_bounds("send-command.footer").unwrap();
-            let action = cx.debug_bounds("bottom-command-send").unwrap();
+            let controls = cx.debug_bounds("bottom-command-controls").unwrap();
+            let send = cx.debug_bounds("bottom-command-send").unwrap();
             let add = cx.debug_bounds("send-command.add-tab").unwrap();
             assert!(
-                action.right() <= footer.right(),
-                "send action outside footer: {count} tabs, width {width}"
+                send.right() <= controls.right(),
+                "send action outside controls: {count} tabs, width {width}"
             );
             assert!(
-                add.right() <= action.left(),
-                "add overlaps action: {count} tabs, width {width}"
+                add.right() <= footer.right(),
+                "add outside footer: {count} tabs, width {width}"
             );
             assert_eq!(footer.size.height, px(30.));
             let (_id, overflow) = app.read_with(cx, |app, _| {
@@ -911,8 +914,8 @@ fn command_send_controls_and_stop_button_follow_active_tab_with_multiple_runs() 
         cx.update(|window, cx| {
             _ = window.draw(cx);
         });
-        let action = cx.debug_bounds("bottom-command-send").unwrap();
-        cx.simulate_click(action.center(), gpui::Modifiers::default());
+        let stop = cx.debug_bounds("bottom-command-stop").unwrap();
+        cx.simulate_click(stop.center(), gpui::Modifiers::default());
         cx.run_until_parked();
         assert!(run.cancel.load(std::sync::atomic::Ordering::Acquire));
         if id == first {

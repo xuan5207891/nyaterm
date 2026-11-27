@@ -1,10 +1,10 @@
 use rust_i18n::t;
 
-use super::state::SendCommandBarViewState;
+use super::state::{SendCommandBarViewState, stop_shortcut};
 use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
 use nyaterm_ui::{
-    NyaButton, NyaInputShell, NyaNumberInput, NyaNumberInputOptions, NyaPopover, NyaPopoverAlign,
-    NyaPopoverPlacement, NyaScrollable, NyaSelectOption, NyaTabItem, NyaTabs,
+    NyaButton, NyaButtonVariant, NyaInputShell, NyaNumberInput, NyaNumberInputOptions, NyaPopover,
+    NyaPopoverAlign, NyaPopoverPlacement, NyaScrollable, NyaSelectOption, NyaTabItem, NyaTabs,
 };
 
 use super::super::{send_command_compact_tip, send_command_control_group};
@@ -21,6 +21,7 @@ impl NyaTermApp {
         let tab_id = state.send.tab_id;
         let palette = state.palette;
         let is_sending = state.is_sending;
+        let displayed_run = self.send_command.run_id();
         let (mode_options, selected_mode) = if state.send.data_type == SendCommandDataType::Hex {
             (
                 vec![
@@ -192,6 +193,63 @@ impl NyaTermApp {
             .gap_1()
             .overflow_x_scrollbar()
             .child(
+                div()
+                    .debug_selector(|| "bottom-command-send".into())
+                    .flex_none()
+                    .child(
+                        NyaButton::new("bottom-command-send", "")
+                            .icon("icons/send.svg")
+                            .variant(NyaButtonVariant::Primary)
+                            .small()
+                            .height(px(26.))
+                            .disabled(state.send_disabled || is_sending)
+                            .tooltip(if is_sending {
+                                state.progress_label.clone()
+                            } else {
+                                state.action_hint.clone()
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.send_command.active_id() != tab_id {
+                                    return;
+                                }
+                                if !this.send_command.active_is_sending() {
+                                    this.send_bottom_command(false, cx);
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "bottom-command-stop".into())
+                    .flex_none()
+                    .child(
+                        NyaButton::new("bottom-command-stop", "")
+                            .icon("icons/session/stop.svg")
+                            .variant(if is_sending {
+                                NyaButtonVariant::Danger
+                            } else {
+                                NyaButtonVariant::Ghost
+                            })
+                            .small()
+                            .height(px(26.))
+                            .disabled(!is_sending)
+                            .tooltip(format!("{} · {}", t!("serialSend.stop"), stop_shortcut()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.send_command.active_id() != tab_id {
+                                    return;
+                                }
+                                // A queued Stop click must not cancel a run that
+                                // started after this button was rendered.
+                                if let Some(run_id) = displayed_run
+                                    && this.send_command.run_id() == Some(run_id)
+                                {
+                                    this.stop_send_command(cx);
+                                }
+                            })),
+                    ),
+            )
+            .child(toolbar_divider(palette))
+            .child(
                 div().w(px(112.)).h(px(32.)).flex_none().child(
                     NyaTabs::new("bottom-command-data-tabs")
                         .items([
@@ -262,7 +320,8 @@ enum ToolbarLayout {
 impl ToolbarLayout {
     fn for_width(width: f32, line_ending: bool) -> Self {
         // The line-ending select only appears for serial text and needs ~110px.
-        let extra = if line_ending { 110. } else { 0. };
+        // The send and stop buttons lead the row and take ~64px before the tabs.
+        let extra = if line_ending { 110. } else { 0. } + 64.;
         if width <= 0. || width >= 804. + extra {
             Self::Full
         } else if width >= 684. + extra {

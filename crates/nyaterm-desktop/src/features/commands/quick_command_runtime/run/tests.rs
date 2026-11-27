@@ -5,7 +5,7 @@ use crate::features::panels::SendCommandTabId;
 use crate::features::test_support::{app_with_visible_local_session, editor_document};
 use crate::models::{SessionLaunchConfig, WorkspaceTabId};
 use crate::test_support::{TestAppCleanup, TestConfigDir};
-use gpui::{AppContext as _, Entity, TestAppContext};
+use gpui::{AppContext as _, Entity, KeyDownEvent, Keystroke, TestAppContext};
 use nyaterm_core::QuickCommand;
 use nyaterm_transport::{SessionManager, TelnetSessionConfig};
 use std::io::Read;
@@ -1094,6 +1094,50 @@ fn command_send_infinite_zero_interval_yields_and_stops_immediately() {
     fixture.cx.update_entity(&fixture.app, |app, cx| {
         assert!(app.send_command.is_sending());
         app.stop_send_command(cx);
+    });
+    fixture.cx.run_until_parked();
+    fixture.cx.update_entity(&fixture.app, |app, _| {
+        assert!(!app.send_command.is_sending())
+    });
+    fixture.advance();
+    fixture.assert_wire(0, b"");
+}
+
+#[test]
+fn command_send_ctrl_q_stops_a_running_send_and_is_ignored_when_idle() {
+    let mut fixture = WireFixture::new(1);
+    let ctrl_q = KeyDownEvent {
+        keystroke: Keystroke::parse("ctrl-q").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    let plain_q = KeyDownEvent {
+        keystroke: Keystroke::parse("q").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    fixture.cx.update_entity(&fixture.app, |app, cx| {
+        // Idle: Ctrl+Q is not consumed, so it can reach the terminal.
+        assert!(!app.handle_send_command_stop_key(&ctrl_q, cx));
+        app.send_command.apply_draft("tick".into());
+        app.send_command.apply_control_input(
+            crate::send_command::SendCommandControlFocus::Count,
+            "∞".into(),
+        );
+        app.send_command.apply_control_input(
+            crate::send_command::SendCommandControlFocus::Interval,
+            "0".into(),
+        );
+        app.send_bottom_command(false, cx);
+    });
+    fixture.cx.run_until_parked();
+    fixture.assert_wire(0, b"tick\r");
+    fixture.cx.update_entity(&fixture.app, |app, cx| {
+        assert!(app.send_command.is_sending());
+        // Plain Q is ordinary text, never a stop.
+        assert!(!app.handle_send_command_stop_key(&plain_q, cx));
+        assert!(app.send_command.is_sending());
+        assert!(app.handle_send_command_stop_key(&ctrl_q, cx));
     });
     fixture.cx.run_until_parked();
     fixture.cx.update_entity(&fixture.app, |app, _| {

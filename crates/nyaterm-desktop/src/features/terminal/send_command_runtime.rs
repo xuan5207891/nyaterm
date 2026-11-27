@@ -87,6 +87,29 @@ impl NyaTermApp {
         true
     }
 
+    /// Ctrl+Q stops a running send while focus is anywhere in the send bar. It
+    /// is deliberately not a workspace shortcut: when no send is running the key
+    /// is left alone so it still reaches the terminal.
+    pub(in crate::features) fn handle_send_command_stop_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "q"
+            || !modifiers.control
+            || modifiers.alt
+            || modifiers.shift
+            || modifiers.platform
+            || modifiers.function
+            || !self.send_command.is_sending()
+        {
+            return false;
+        }
+        self.stop_send_command(cx);
+        true
+    }
+
     /// Textarea edits belong only to the text draft; Hex edits its own bytes.
     #[cfg(test)]
     pub(in crate::features) fn apply_send_command_draft(

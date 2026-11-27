@@ -1,7 +1,5 @@
 use gpui::{Context, Focusable as _, IntoElement, div, prelude::*, px, rgb};
-use nyaterm_ui::{
-    NyaButton, NyaButtonVariant, NyaCheckbox, NyaDropdownMenu, NyaMenuItem, NyaTooltip,
-};
+use nyaterm_ui::{NyaCheckbox, NyaDropdownMenu, NyaMenuItem, NyaTooltip};
 use rust_i18n::t;
 
 use super::super::send_command_compact_tip;
@@ -17,8 +15,6 @@ impl NyaTermApp {
     ) -> gpui::AnyElement {
         let tab_id = state.send.tab_id;
         let palette = state.palette;
-        let active_sending = state.is_sending;
-        let displayed_run = self.send_command.run_id();
         let tabs = self.send_command_tabs(state, cx);
         let compact = matches!(
             state.density,
@@ -232,52 +228,6 @@ impl NyaTermApp {
                                 this.set_send_command_clear_after_send(*enabled, cx)
                             })),
                     ),
-            )
-            .child(
-                send_command_compact_tip(
-                    "bottom-command-send-tip",
-                    state.action_hint.clone(),
-                    NyaButton::new(
-                        "bottom-command-send",
-                        match (compact, active_sending) {
-                            (true, _) => String::new(),
-                            (false, true) => t!("serialSend.stop").to_string(),
-                            (false, false) if state.is_broadcast && state.target_count > 1 => {
-                                format!("{} ({})", t!("serialSend.send"), state.target_count)
-                            }
-                            (false, false) => t!("serialSend.send").to_string(),
-                        },
-                    )
-                    .icon(if active_sending {
-                        "icons/session/stop.svg"
-                    } else {
-                        "icons/send.svg"
-                    })
-                    .variant(if active_sending {
-                        NyaButtonVariant::Danger
-                    } else {
-                        NyaButtonVariant::Primary
-                    })
-                    .small()
-                    .height(px(26.))
-                    .disabled(state.send_disabled)
-                    .accessibility_label(state.action_hint.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.send_command.active_id() != tab_id {
-                            return;
-                        }
-                        // A queued click on a Send button must not turn into
-                        // a Stop action after a run starts on another event.
-                        if let Some(run_id) = displayed_run {
-                            if this.send_command.run_id() == Some(run_id) {
-                                this.stop_send_command(cx);
-                            }
-                        } else if !this.send_command.active_is_sending() {
-                            this.send_bottom_command(false, cx);
-                        }
-                    })),
-                )
-                .debug_selector(|| "bottom-command-send".into()),
             )
             .into_any_element()
     }

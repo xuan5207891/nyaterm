@@ -293,3 +293,9 @@ pub(super) fn send_hex_placeholder() -> String {
         localized_send_shortcut_hint()
     )
 }
+
+/// Matches `handle_send_command_stop_key`, which only checks the Ctrl modifier so
+/// it never collides with the macOS Cmd+Q quit binding.
+pub(super) fn stop_shortcut() -> &'static str {
+    "Ctrl+Q"
+}

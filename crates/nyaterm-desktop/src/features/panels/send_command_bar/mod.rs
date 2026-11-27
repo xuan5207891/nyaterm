@@ -1,4 +1,4 @@
-use gpui::{Context, IntoElement, div, prelude::*, px};
+use gpui::{Context, IntoElement, KeyDownEvent, div, prelude::*, px};
 
 use crate::features::NyaTermApp;
 
@@ -54,6 +54,11 @@ impl NyaTermApp {
             .flex()
             .flex_col()
             .bg(self.shell_surface_color(palette.surface))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.handle_send_command_stop_key(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .flex_1()
