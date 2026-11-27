@@ -238,16 +238,49 @@ def target_info(target: str) -> TargetInfo:
         raise ValueError(f"unsupported release target: {target}") from error
 
 
-def artifact_names(target: str, version: str) -> set[str]:
+WINDOWS_PACKAGE_TYPES = ("all", "portable", "installer")
+
+
+def validate_windows_package_type(raw: str | None) -> str:
+    value = (raw or "all").strip().lower()
+    if value not in WINDOWS_PACKAGE_TYPES:
+        raise ValueError(
+            f"invalid Windows package type {raw!r}; expected one of: "
+            + ", ".join(WINDOWS_PACKAGE_TYPES)
+        )
+    return value
+
+
+def is_windows_package_artifact(name: str, label: str, package_type: str) -> bool:
+    prefix = f"{APP_NAME}_"
+    if not name.startswith(prefix):
+        return False
+    if package_type == "portable":
+        return name.endswith(f"_{label}_portable.zip")
+    if package_type == "installer":
+        return name.endswith((f"_{label}-setup.exe", f"_{label}.msi"))
+    return name.endswith(
+        (f"_{label}_portable.zip", f"_{label}-setup.exe", f"_{label}.msi")
+    )
+
+
+def artifact_names(
+    target: str, version: str, windows_package_type: str = "all"
+) -> set[str]:
     info = target_info(target)
     prefix = f"{APP_NAME}_{validate_artifact_version(version)}_{info.label}"
     if info.os_name == "macos":
         return {f"{prefix}.dmg", f"{prefix}.app.tar.gz"}
     if info.os_name == "linux":
         return {f"{prefix}.AppImage", f"{prefix}.deb", f"{prefix}.rpm"}
-    names = {f"{prefix}_portable.zip", f"{prefix}-setup.exe"}
-    if includes_windows_msi(version):
-        names.add(f"{prefix}.msi")
+    package_type = validate_windows_package_type(windows_package_type)
+    names = set()
+    if package_type in ("all", "portable"):
+        names.add(f"{prefix}_portable.zip")
+    if package_type in ("all", "installer"):
+        names.add(f"{prefix}-setup.exe")
+        if includes_windows_msi(version):
+            names.add(f"{prefix}.msi")
     return names
 
 
@@ -385,10 +418,21 @@ def copy_release_documents(
     (destination / "VERSION").write_text(f"{version_label or version}\n", encoding="utf-8")
 
 
-def reset_output() -> None:
-    if DIST_DIR.exists():
-        shutil.rmtree(DIST_DIR)
-    DIST_DIR.mkdir()
+def reset_output(
+    info: TargetInfo | None = None, windows_package_type: str = "all"
+) -> None:
+    package_type = validate_windows_package_type(windows_package_type)
+    if info is not None and info.os_name == "windows" and package_type != "all":
+        DIST_DIR.mkdir(parents=True, exist_ok=True)
+        for path in DIST_DIR.iterdir():
+            if path.is_file() and is_windows_package_artifact(
+                path.name, info.label, package_type
+            ):
+                path.unlink()
+    else:
+        if DIST_DIR.exists():
+            shutil.rmtree(DIST_DIR)
+        DIST_DIR.mkdir()
     if WORK_DIR.exists():
         shutil.rmtree(WORK_DIR)
     WORK_DIR.mkdir(parents=True)
@@ -430,15 +474,24 @@ def find_makensis() -> str:
     found = shutil.which("makensis") or shutil.which("makensis.exe")
     if found:
         return found
-    raise RuntimeError("makensis not found; install NSIS before packaging Windows")
+    candidates = []
+    for variable in ("NSIS_HOME", "NSIS_ROOT"):
+        if root := os.environ.get(variable):
+            candidates.extend((Path(root) / "makensis.exe", Path(root) / "Bin" / "makensis.exe"))
+    candidates.extend(
+        (
+            Path(r"D:\Program Files\NSIS 3.13\makensis.exe"),
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NSIS" / "makensis.exe",
+        )
+    )
+    if found := next((str(path) for path in candidates if path.is_file()), None):
+        return found
+    raise RuntimeError("makensis not found; install NSIS or set NSIS_HOME before packaging Windows")
 
 
-def create_windows_packages(
+def create_windows_portable_package(
     binary: Path, info: TargetInfo, version: str, artifact_version: str
 ) -> None:
-    identity = release_identity(version)
-    if includes_windows_msi(artifact_version):
-        windows_msi_version(version)
     portable_root = WORK_DIR / windows_portable.LAYOUT["root"]
     portable_root.mkdir()
     shutil.copy2(binary, portable_root / "NyaTerm.exe")
@@ -461,6 +514,14 @@ def create_windows_packages(
     )
     archive_zip(portable_root, portable_output)
 
+
+def create_windows_installer_package(
+    binary: Path,
+    info: TargetInfo,
+    version: str,
+    artifact_version: str,
+    identity: PackageIdentity,
+) -> None:
     installer_root = WORK_DIR / "windows-installer"
     installer_root.mkdir()
     shutil.copy2(binary, installer_root / "NyaTerm.exe")
@@ -614,6 +675,25 @@ def create_windows_packages(
     run([find_makensis(), str(script)])
     if includes_windows_msi(artifact_version):
         create_windows_msi(installer_root, info, version, artifact_version)
+
+
+def create_windows_packages(
+    binary: Path,
+    info: TargetInfo,
+    version: str,
+    artifact_version: str,
+    windows_package_type: str = "all",
+) -> None:
+    package_type = validate_windows_package_type(windows_package_type)
+    identity = release_identity(version)
+    if package_type in ("all", "installer") and includes_windows_msi(artifact_version):
+        windows_msi_version(version)
+    if package_type in ("all", "portable"):
+        create_windows_portable_package(binary, info, version, artifact_version)
+    if package_type in ("all", "installer"):
+        create_windows_installer_package(
+            binary, info, version, artifact_version, identity
+        )
 
 
 def create_windows_msi(
@@ -992,10 +1072,21 @@ def main() -> None:
     artifact_version = validate_artifact_version(
         os.environ.get("NYATERM_ARTIFACT_VERSION", default_artifact_version)
     )
-    if info.os_name == "windows" and includes_windows_msi(artifact_version):
+    windows_package_type = (
+        validate_windows_package_type(os.environ.get("NYATERM_WINDOWS_PACKAGE"))
+        if info.os_name == "windows"
+        else "all"
+    )
+    if (
+        info.os_name == "windows"
+        and windows_package_type in ("all", "installer")
+        and includes_windows_msi(artifact_version)
+    ):
         windows_msi_version(version)
-    reset_output()
+    reset_output(info, windows_package_type)
     print(f"==> Packaging {APP_NAME} {version} for {info.target}", flush=True)
+    if info.os_name == "windows":
+        print(f"==> Windows package type: {windows_package_type}", flush=True)
     binary = build_application(info.target)
 
     if info.os_name == "macos":
@@ -1003,11 +1094,23 @@ def main() -> None:
     elif info.os_name == "linux":
         create_linux_packages(binary, info, version, artifact_version)
     else:
-        create_windows_packages(binary, info, version, artifact_version)
+        create_windows_packages(
+            binary, info, version, artifact_version, windows_package_type
+        )
 
 
-    actual = {path.name for path in DIST_DIR.iterdir() if path.is_file()}
-    expected = artifact_names(info.target, artifact_version)
+    if info.os_name == "windows" and windows_package_type != "all":
+        actual = {
+            path.name
+            for path in DIST_DIR.iterdir()
+            if path.is_file()
+            and is_windows_package_artifact(
+                path.name, info.label, windows_package_type
+            )
+        }
+    else:
+        actual = {path.name for path in DIST_DIR.iterdir() if path.is_file()}
+    expected = artifact_names(info.target, artifact_version, windows_package_type)
     if actual != expected:
         raise RuntimeError(
             f"package output mismatch: expected {sorted(expected)}, got {sorted(actual)}"

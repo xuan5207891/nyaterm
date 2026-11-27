@@ -33,7 +33,22 @@ def identifier(kind: str, relative: str) -> str:
 def find_wix() -> str:
     tool = shutil.which("wix") or shutil.which("wix.exe")
     if not tool:
-        raise RuntimeError(f"WiX {WIX_VERSION} is required to package/verify Stable MSI files")
+        candidates = []
+        for variable in ("WIX_HOME", "WIX_ROOT"):
+            if root := os.environ.get(variable):
+                candidates.extend((Path(root) / "wix.exe", Path(root) / "bin" / "wix.exe"))
+        candidates.extend(
+            (
+                Path(r"D:\Program Files\WiX 6.0.2\wix.exe"),
+                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "WiX" / "wix.exe",
+            )
+        )
+        tool = next((str(path) for path in candidates if path.is_file()), None)
+    if not tool:
+        raise RuntimeError(
+            f"WiX {WIX_VERSION} is required to package/verify Stable MSI files; "
+            "add wix.exe to PATH or set WIX_HOME"
+        )
     version = subprocess.check_output([tool, "--version"], text=True).strip()
     if version.split("+", 1)[0] != WIX_VERSION:
         raise RuntimeError(f"expected WiX {WIX_VERSION}, found {version}")

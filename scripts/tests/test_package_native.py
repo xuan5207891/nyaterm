@@ -142,6 +142,100 @@ class PackageNativeTests(unittest.TestCase):
                     else:
                         self.assertEqual(environment["NYATERM_COMPONENT_TARGET"], target)
 
+    def test_windows_package_modes_build_only_selected_artifacts(self) -> None:
+        target = "x86_64-pc-windows-msvc"
+        with staged_package(target) as (root, binary, info):
+            package_native.create_windows_packages(
+                binary, info, "2.0.0", "2.0.0", "portable"
+            )
+            self.assertTrue(
+                (root / "dist/NyaTerm_2.0.0_windows_x64_portable.zip").is_file()
+            )
+            self.assertFalse(
+                (root / "work/nyaterm-installer.nsi").exists()
+            )
+            self.assertEqual(
+                package_native.artifact_names(target, "2.0.0", "portable"),
+                {"NyaTerm_2.0.0_windows_x64_portable.zip"},
+            )
+
+        with staged_package(target) as (root, binary, info):
+            package_native.create_windows_packages(
+                binary, info, "2.0.0", "2.0.0", "installer"
+            )
+            self.assertFalse(
+                (root / "dist/NyaTerm_2.0.0_windows_x64_portable.zip").exists()
+            )
+            self.assertTrue((root / "work/nyaterm-installer.nsi").is_file())
+            self.assertEqual(
+                package_native.artifact_names(target, "2.0.0", "installer"),
+                {
+                    "NyaTerm_2.0.0_windows_x64-setup.exe",
+                    "NyaTerm_2.0.0_windows_x64.msi",
+                },
+            )
+
+    def test_selected_windows_package_cleanup_preserves_other_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            work = root / "work"
+            dist.mkdir()
+            work.mkdir()
+            retained = (
+                "NyaTerm_2.0.0_windows_x64-setup.exe",
+                "NyaTerm_2.0.0_windows_x64.msi",
+                "NyaTerm_2.0.0_windows_arm64_portable.zip",
+                "NyaTerm_2.0.0_linux_x64.AppImage",
+                "notes.txt",
+            )
+            removed = "NyaTerm_1.9.0_windows_x64_portable.zip"
+            for name in (*retained, removed):
+                (dist / name).write_bytes(b"fixture")
+            (work / "stale.txt").write_text("old")
+            with (
+                mock.patch.object(package_native, "DIST_DIR", dist),
+                mock.patch.object(package_native, "WORK_DIR", work),
+            ):
+                package_native.reset_output(
+                    package_native.target_info("x86_64-pc-windows-msvc"),
+                    "portable",
+                )
+            self.assertFalse((dist / removed).exists())
+            self.assertEqual({path.name for path in dist.iterdir()}, set(retained))
+            self.assertEqual(list(work.iterdir()), [])
+
+    def test_makensis_resolves_from_nsis_home_without_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "makensis.exe"
+            executable.touch()
+            with (
+                mock.patch.dict(package_native.os.environ, {"NSIS_HOME": directory}, clear=True),
+                mock.patch.object(package_native.shutil, "which", return_value=None),
+            ):
+                self.assertEqual(package_native.find_makensis(), str(executable))
+
+    def test_wix_resolves_from_wix_home_without_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "wix.exe"
+            executable.touch()
+            with (
+                mock.patch.dict(package_native.os.environ, {"WIX_HOME": directory}, clear=True),
+                mock.patch.object(package_native.windows_msi.shutil, "which", return_value=None),
+                mock.patch.object(
+                    package_native.windows_msi.subprocess,
+                    "check_output",
+                    return_value="6.0.2\n",
+                ),
+            ):
+                self.assertEqual(package_native.windows_msi.find_wix(), str(executable))
+
+    def test_windows_package_type_rejects_unknown_values(self) -> None:
+        self.assertEqual(package_native.validate_windows_package_type(""), "all")
+        for value in ("zip", "install", "Portable ZIP"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                package_native.validate_windows_package_type(value)
+
     def test_portable_packages_match_shared_contract_for_both_architectures(self) -> None:
         for target in ("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"):
             with self.subTest(target=target), staged_package(target) as (root, binary, info):
