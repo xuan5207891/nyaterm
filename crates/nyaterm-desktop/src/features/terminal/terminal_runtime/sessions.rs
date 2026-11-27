@@ -148,6 +148,52 @@ impl NyaTermApp {
         self.close_session(self.tab_root_for_session(&session_id), cx);
     }
 
+    /// The tab close button. With the window close action set to Prompt it asks
+    /// first; locked tabs keep their existing blocked notice.
+    pub(in crate::features) fn request_session_tab_close(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = self.settings.summary().window_close_button_action
+            == nyaterm_core::WindowCloseButtonAction::Prompt;
+        if !prompt || self.tab_tree_is_locked(&session_id) {
+            self.close_session(session_id, cx);
+            return;
+        }
+        if window.has_active_nya_dialog(cx) {
+            return;
+        }
+        // A session that another panel still uses is only hidden with its tab, so
+        // the copy must not promise a disconnect in that case.
+        let hide_only = self
+            .tab_tree_session_ids(&session_id)
+            .iter()
+            .any(|id| self.workspace_references_session(id, cx));
+        let description = if hide_only {
+            t!("dialog.closeTabHideDesc").to_string()
+        } else {
+            t!("dialog.closeTabConfirmDesc").to_string()
+        };
+        self.open_confirm_dialog_with_cancel(
+            (
+                t!("dialog.closeTabConfirm").to_string(),
+                description,
+                t!("dialog.closeTabConfirmAction").to_string(),
+                true,
+                move |app, _window, cx| {
+                    app.close_session(session_id.clone(), cx);
+                    true
+                },
+                |_, _| {},
+            ),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
     pub(in crate::features) fn close_session(
         &mut self,
         session_id: String,

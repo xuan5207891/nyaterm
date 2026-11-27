@@ -868,12 +868,12 @@ impl NyaTermApp {
                             })
                             .text_color(rgb(palette.text_muted)),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if is_locked {
                             this.notify_locked_tab_close_blocked(cx);
                         } else {
-                            this.close_session(close_session_id.clone(), cx);
+                            this.request_session_tab_close(close_session_id.clone(), window, cx);
                         }
                     })),
             )

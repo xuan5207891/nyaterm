@@ -313,6 +313,60 @@ mod tests {
     }
 
     #[test]
+    fn tab_close_button_asks_only_in_prompt_mode_and_closes_after_confirm() {
+        for (action, expect_dialog) in [
+            (nyaterm_core::WindowCloseButtonAction::Prompt, true),
+            (nyaterm_core::WindowCloseButtonAction::Direct, false),
+        ] {
+            let mut cx = TestAppContext::single();
+            let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
+            let root = TestTempDir::new("nyaterm-tab-close-button");
+            let app = app_with_visible_local_session(&mut cx, root.path(), "local");
+            app.update(&mut cx, |app, cx| {
+                app.sync_component_theme(cx);
+                app.settings.set_window_close_button_action(action);
+            });
+            let (_, cx) = cx.add_window_view(|window, cx| {
+                let view = cx.new(|_| EmptyView);
+                nyaterm_ui::nya_root(view, window, cx)
+            });
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.request_session_tab_close("local".to_string(), window, cx);
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+                assert_eq!(
+                    window.has_active_nya_dialog(cx),
+                    expect_dialog,
+                    "dialog for {action:?}"
+                );
+            });
+            if expect_dialog {
+                app.read_with(cx, |app, _| {
+                    assert!(
+                        app.session.has_session("local"),
+                        "still open before confirm"
+                    );
+                });
+                let confirm = cx
+                    .debug_bounds("nya-dialog-action-button")
+                    .expect("tab close confirm");
+                cx.simulate_click(confirm.center(), Modifiers::default());
+                cx.run_until_parked();
+            }
+            app.read_with(cx, |app, _| {
+                assert!(
+                    !app.session.has_session("local"),
+                    "tab closed for {action:?}"
+                );
+            });
+        }
+    }
+
+    #[test]
     fn quit_query_covers_ordinary_theme_and_submitting_changes_independently() {
         let mut cx = TestAppContext::single();
         let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
