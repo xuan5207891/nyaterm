@@ -3452,6 +3452,8 @@
     "sendMode": "전송 모드",
     "sendPartial": "일부 세션이 데이터를 받지 못했습니다",
     "sendShortcut": "Ctrl/Cmd + Enter로 전송",
+    "sendCurrentLine": "현재 줄 전송",
+    "currentLineEmpty": "현재 줄이 비어 있습니다",
     "serialData": "시리얼 데이터",
     "serialUnavailable": "시리얼 전송에는 활성 시리얼 세션이 필요합니다",
     "serialUnavailableDesc": "여기서 텍스트나 16진수 데이터를 보내려면 시리얼 탭으로 전환하세요.",

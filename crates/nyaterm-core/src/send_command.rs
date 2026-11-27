@@ -119,6 +119,32 @@ impl TextSendStatistics {
     }
 }
 
+/// The line that contains byte `offset` of `text`, without its break.
+///
+/// Breaks match [`TextSendStatistics::from_text`]: `\n`, `\r` and `\r\n` each end
+/// a line. A caret on a break belongs to the line before it; a caret inside a
+/// `\r\n` pair belongs to the line before the `\r`. An offset past the end, or
+/// inside a multi-byte character, is clamped back to a boundary.
+pub fn line_at_offset(text: &str, offset: usize) -> &str {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    if offset > 0
+        && text.as_bytes()[offset - 1] == b'\r'
+        && text.as_bytes().get(offset) == Some(&b'\n')
+    {
+        offset -= 1;
+    }
+    let start = text[..offset]
+        .rfind(['\r', '\n'])
+        .map_or(0, |index| index + 1);
+    let end = text[offset..]
+        .find(['\r', '\n'])
+        .map_or(text.len(), |index| offset + index);
+    &text[start..end]
+}
+
 pub fn parse_send_command_hex(value: &str) -> Result<Vec<u8>, String> {
     let cleaned: String = value.chars().filter(|ch| !ch.is_whitespace()).collect();
     if !cleaned.len().is_multiple_of(2) {

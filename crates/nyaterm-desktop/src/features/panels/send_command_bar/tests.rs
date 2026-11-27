@@ -89,11 +89,7 @@ fn send_interval_input_preserves_long_decimal_values_after_blur_and_locks_during
     assert!(input.read_with(cx, |input, _| input.is_disabled()));
 }
 
-#[test]
-fn command_panel_keeps_editor_and_action_inside_empty_workspace_at_all_sizes() {
-    let root = TestTempDir::new("nyaterm-command-panel-layout");
-    let mut cx = TestAppContext::single();
-    let _test_app_cleanup = crate::test_support::TestAppCleanup::new(&cx);
+fn command_panel_app(cx: &mut TestAppContext, root: &TestTempDir) -> Entity<NyaTermApp> {
     let runtime = AppRuntime::from_parts_for_test(
         RuntimeMode::Portable,
         root.path().to_path_buf(),
@@ -107,10 +103,19 @@ fn command_panel_keeps_editor_and_action_inside_empty_workspace_at_all_sizes() {
         overlays: cx.new(|_| OverlayStore::default()),
     };
     let app = cx.new(|cx| NyaTermApp::new(runtime, stores, cx));
-    app.update(&mut cx, |app, cx| {
+    app.update(cx, |app, cx| {
         app.sync_component_theme(cx);
         app.set_bottom_panel_mode(BottomPanelMode::CommandSend);
     });
+    app
+}
+
+#[test]
+fn command_panel_keeps_editor_and_action_inside_empty_workspace_at_all_sizes() {
+    let root = TestTempDir::new("nyaterm-command-panel-layout");
+    let mut cx = TestAppContext::single();
+    let _test_app_cleanup = crate::test_support::TestAppCleanup::new(&cx);
+    let app = command_panel_app(&mut cx, &root);
     let fixture_app = app.clone();
     let (fixture, cx) = cx.add_window_view(move |_, cx| {
         cx.observe(&fixture_app, |_, _, cx| cx.notify()).detach();
@@ -156,6 +161,7 @@ fn command_panel_keeps_editor_and_action_inside_empty_workspace_at_all_sizes() {
                 let footer = cx.debug_bounds("send-command.footer").unwrap();
                 let send = cx.debug_bounds("bottom-command-send").unwrap();
                 let stop = cx.debug_bounds("bottom-command-stop").unwrap();
+                let line = cx.debug_bounds("bottom-command-send-line").unwrap();
                 assert_eq!(controls.size.height, px(36.));
                 assert!(trigger_slot.top() - controls.top() >= px(2.));
                 assert!(controls.bottom() - trigger_slot.bottom() >= px(2.));
@@ -167,7 +173,9 @@ fn command_panel_keeps_editor_and_action_inside_empty_workspace_at_all_sizes() {
                 assert!(send.origin.x >= controls.origin.x);
                 assert!(send.origin.y >= controls.origin.y);
                 assert!(send.bottom() <= controls.bottom());
-                assert!(send.right() <= stop.origin.x);
+                assert!(send.right() <= line.origin.x);
+                assert!(line.right() <= stop.origin.x);
+                assert!(line.bottom() <= controls.bottom());
                 assert!(stop.bottom() <= controls.bottom());
                 assert!(stop.right() <= px(width));
             }
@@ -979,5 +987,67 @@ fn command_send_bar_exposes_shortcut_hints_broadcast_state_and_wheel_tab_scroll(
         assert_eq!(broadcast_state.target_count, 2);
         assert!(broadcast_state.action_hint.contains("(2)"));
         assert!(broadcast_state.action_hint.contains(send_shortcut()));
+    });
+}
+
+#[test]
+fn send_line_reads_the_line_under_the_composer_caret() {
+    let root = TestTempDir::new("nyaterm-command-send-line");
+    let mut cx = TestAppContext::single();
+    let _test_app_cleanup = crate::test_support::TestAppCleanup::new(&cx);
+    let app = command_panel_app(&mut cx, &root);
+    let fixture_app = app.clone();
+    let (_, cx) = cx.add_window_view(move |_, cx| {
+        cx.observe(&fixture_app, |_, _, cx| cx.notify()).detach();
+        CommandPanelFixture {
+            app: fixture_app,
+            width: 1200.,
+        }
+    });
+    let draft = "first\nsecond\nthird";
+    app.update(cx, |app, cx| {
+        let draft_id = app.send_command.input_id("draft");
+        app.apply_send_command_draft(draft.into(), cx);
+        app.reset_text_input(&draft_id, draft, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        _ = window.draw(cx);
+    });
+    cx.update(|window, cx| {
+        let draft_id = app.read(cx).send_command.input_id("draft");
+        let field = app
+            .read(cx)
+            .existing_text_input(&draft_id)
+            .expect("composer input");
+        field.update(cx, |field, cx| field.focus_with_cursor_at_end(window, cx));
+    });
+    // The caret starts at the end of the draft, on the last line.
+    assert_eq!(
+        app.read_with(cx, |app, cx| app.send_command_caret_line_text(cx))
+            .as_deref(),
+        Some("third")
+    );
+    cx.simulate_keystrokes("up");
+    assert_eq!(
+        app.read_with(cx, |app, cx| app.send_command_caret_line_text(cx))
+            .as_deref(),
+        Some("second")
+    );
+    cx.simulate_keystrokes("up");
+    assert_eq!(
+        app.read_with(cx, |app, cx| app.send_command_caret_line_text(cx))
+            .as_deref(),
+        Some("first")
+    );
+    cx.simulate_keystrokes("down down");
+    assert_eq!(
+        app.read_with(cx, |app, cx| app.send_command_caret_line_text(cx))
+            .as_deref(),
+        Some("third")
+    );
+    // The draft itself is untouched by moving the caret.
+    app.read_with(cx, |app, cx| {
+        assert_eq!(app.send_command.presentation(cx).draft, draft);
     });
 }

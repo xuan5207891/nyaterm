@@ -3452,6 +3452,8 @@
     "sendMode": "发送方式",
     "sendPartial": "部分会话未收到数据",
     "sendShortcut": "Ctrl/Cmd + Enter 发送",
+    "sendCurrentLine": "发送当前行",
+    "currentLineEmpty": "当前行为空",
     "serialData": "串口数据",
     "serialUnavailable": "串口数据发送仅适用于当前激活的串口会话",
     "serialUnavailableDesc": "切换到串口标签页后即可在这里发送文本或十六进制数据。",

@@ -6,8 +6,9 @@ use futures::{FutureExt as _, StreamExt as _};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use gpui::{Context, KeyDownEvent};
+use gpui::{App, Context, KeyDownEvent};
 use nyaterm_transport::SessionKind;
+use rust_i18n::t;
 
 use crate::features::NyaTermApp;
 use crate::send_command::{
@@ -130,9 +131,53 @@ impl NyaTermApp {
             self.stop_send_command(cx);
             return;
         }
-        let tab_id = self.send_command.active_id();
 
         let draft = self.send_command.draft_for_send(append_enter, cx);
+        let sent_draft = self.send_command.draft_for_send(false, cx);
+        let clear_after_send = self.settings.summary().ui_serial_send_clear_after_send;
+        self.start_send_command_payload(draft, sent_draft, clear_after_send, cx);
+    }
+
+    /// Sends the line under the text composer's caret. Only that line is sent and
+    /// the rest of the draft stays, so the setting that clears a sent draft does
+    /// not apply.
+    pub(in crate::features) fn send_command_caret_line(&mut self, cx: &mut Context<Self>) {
+        if self.send_command.is_sending() {
+            return;
+        }
+        match self.send_command_caret_line_text(cx) {
+            Some(line) if !line.is_empty() => {
+                self.start_send_command_payload(line.clone(), line, false, cx);
+            }
+            _ => {
+                self.shell
+                    .set_status(t!("serialSend.currentLineEmpty").to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    /// The logical line under the caret of the text composer, as the input shows
+    /// it. `None` when the composer is not in text mode or has no input yet.
+    pub(in crate::features) fn send_command_caret_line_text(&self, cx: &App) -> Option<String> {
+        if self.send_command.view_presentation(cx).data_type != SendCommandDataType::Text {
+            return None;
+        }
+        let field = self.existing_text_input(self.send_command.input_id("draft"))?;
+        let (text, cursor) = field.read(cx).text_and_cursor(cx)?;
+        Some(nyaterm_core::send_command::line_at_offset(&text, cursor).to_string())
+    }
+
+    /// Sends `draft` to every current target. `sent_draft` is the payload that
+    /// may be cleared from the composer afterwards when `clear_after_send` is set.
+    pub(in crate::features) fn start_send_command_payload(
+        &mut self,
+        draft: String,
+        sent_draft: String,
+        clear_after_send: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = self.send_command.active_id();
         let resolution = self.resolve_send_command_targets();
         let ids = resolution.ids();
         if ids.is_empty() {
@@ -159,8 +204,6 @@ impl NyaTermApp {
             cx.notify();
             return;
         }
-        let sent_draft = self.send_command.draft_for_send(false, cx);
-        let clear_after_send = self.settings.summary().ui_serial_send_clear_after_send;
         let run = self
             .send_command
             .begin_send(units_per_round.min(u32::MAX as u64) as u32);

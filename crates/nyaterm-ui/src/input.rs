@@ -566,6 +566,22 @@ impl NyaInputState {
         self
     }
 
+    /// The text and the caret's UTF-8 byte offset, for callers that act on the
+    /// caret's line. Code editors are not covered and return `None`.
+    pub fn text_and_cursor(&self, cx: &App) -> Option<(String, usize)> {
+        match self.state.as_ref()? {
+            ComponentState::Input(state) => {
+                let state = state.read(cx);
+                Some((state.value().to_string(), state.cursor()))
+            }
+            ComponentState::Textarea(state) => {
+                let state = state.read(cx);
+                Some((state.value().to_string(), state.cursor()))
+            }
+            ComponentState::Editor(_) => None,
+        }
+    }
+
     pub fn value(&self, cx: &App) -> String {
         if let Some(state) = &self.state {
             state.value(cx)

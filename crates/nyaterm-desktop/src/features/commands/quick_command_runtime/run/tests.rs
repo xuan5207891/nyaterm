@@ -1148,6 +1148,31 @@ fn command_send_ctrl_q_stops_a_running_send_and_is_ignored_when_idle() {
 }
 
 #[test]
+fn command_send_caret_line_sends_only_that_line_and_keeps_the_draft() {
+    let mut fixture = WireFixture::new(1);
+    fixture.cx.update_entity(&fixture.app, |app, cx| {
+        let draft = "first\nsecond\nthird";
+        app.send_command.apply_draft(draft.into());
+        app.send_command.apply_control_input(
+            crate::send_command::SendCommandControlFocus::Interval,
+            "0".into(),
+        );
+        // The caret line is what reaches the send path; "clear after send" is on,
+        // yet the whole draft must survive because only one line was sent.
+        app.start_send_command_payload("second".into(), "second".into(), true, cx);
+        assert_eq!(app.send_command.draft_for_send(false, cx), draft);
+    });
+    fixture.cx.run_until_parked();
+    fixture.assert_wire(0, b"second\r");
+    fixture.cx.update_entity(&fixture.app, |app, cx| {
+        assert_eq!(
+            app.send_command.draft_for_send(false, cx),
+            "first\nsecond\nthird"
+        );
+    });
+}
+
+#[test]
 fn command_send_hex_keeps_non_utf8_bytes_without_text_encoding() {
     let mut fixture = WireFixture::new(1);
     fixture.cx.update_entity(&fixture.app, |app, cx| {

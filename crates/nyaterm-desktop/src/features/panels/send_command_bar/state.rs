@@ -22,6 +22,7 @@ pub(super) struct SendCommandBarViewState {
     pub(super) validation_error: bool,
     pub(super) status: String,
     pub(super) send_disabled: bool,
+    pub(super) line_send_disabled: bool,
     pub(super) action_hint: String,
     pub(super) density: SendCommandDensity,
     pub(super) input_hint: Cow<'static, str>,
@@ -90,6 +91,13 @@ impl NyaTermApp {
         };
         let send_disabled =
             !send.sending && (validation_error || !has_payload || !target_available);
+        // The caret line itself is read on click, so this only gates on state that
+        // changes through the app; a caret move alone does not re-render this bar.
+        let line_send_disabled = send.sending
+            || send.data_type != SendCommandDataType::Text
+            || !has_payload
+            || interval_error
+            || !target_available;
         let action_hint = if send.sending {
             let tab_label = self
                 .send_command
@@ -252,6 +260,7 @@ impl NyaTermApp {
             status,
             density,
             send_disabled,
+            line_send_disabled,
             action_hint,
             input_hint,
             is_sending,

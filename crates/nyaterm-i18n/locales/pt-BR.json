@@ -3452,6 +3452,8 @@
     "sendMode": "Modo de envio",
     "sendPartial": "Algumas sessões não receberam os dados",
     "sendShortcut": "Ctrl/Cmd + Enter para enviar",
+    "sendCurrentLine": "Enviar linha atual",
+    "currentLineEmpty": "A linha atual está vazia",
     "serialData": "Dados seriais",
     "serialUnavailable": "O envio serial precisa da sessão serial ativa",
     "serialUnavailableDesc": "Mude para uma guia serial para enviar texto ou dados hexadecimais aqui.",

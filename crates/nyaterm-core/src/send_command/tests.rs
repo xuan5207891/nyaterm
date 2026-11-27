@@ -1,7 +1,44 @@
 use super::{
     SendCommandLineEnding, SendCommandMode, SendCommandPlan, TextInterpretation,
-    format_interval_ms, parse_interval_ms,
+    format_interval_ms, line_at_offset, parse_interval_ms,
 };
+
+#[test]
+fn caret_line_follows_the_same_breaks_as_line_mode_delivery() {
+    // Every offset of "a\r\nbb\rc\nd" maps to the line that owns it.
+    let text = "a\r\nbb\rc\nd";
+    let expected = [
+        (0, "a"),  // before "a"
+        (1, "a"),  // end of "a", before the CRLF
+        (2, "a"),  // inside the CRLF pair
+        (3, "bb"), // start of "bb"
+        (5, "bb"), // end of "bb", before the CR
+        (6, "c"),  // after the CR
+        (7, "c"),  // before the LF
+        (8, "d"),  // after the LF
+        (9, "d"),  // end of text
+    ];
+    for (offset, line) in expected {
+        assert_eq!(line_at_offset(text, offset), line, "offset {offset}");
+    }
+    // Line mode counts these same breaks: three breaks make four lines.
+    assert_eq!(
+        crate::send_command::TextSendStatistics::from_text(text)
+            .for_delivery(SendCommandMode::Line, SendCommandLineEnding::Cr,)
+            .units,
+        4
+    );
+}
+
+#[test]
+fn caret_line_handles_empty_lines_out_of_range_and_multibyte_offsets() {
+    assert_eq!(line_at_offset("", 0), "");
+    assert_eq!(line_at_offset("\n\n", 1), "");
+    assert_eq!(line_at_offset("x\n\ny", 2), "");
+    assert_eq!(line_at_offset("only", 99), "only");
+    // "é" is two bytes; offset 1 is inside it and clamps to the line start.
+    assert_eq!(line_at_offset("é\nz", 1), "é");
+}
 
 #[test]
 fn cached_statistics_match_plain_delivery_without_allocating_send_units_in_views() {

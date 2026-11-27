@@ -3452,6 +3452,8 @@
     "sendMode": "Send Mode",
     "sendPartial": "Some sessions did not receive the data",
     "sendShortcut": "Ctrl/Cmd + Enter to send",
+    "sendCurrentLine": "Send current line",
+    "currentLineEmpty": "Current line is empty",
     "serialData": "Serial Data",
     "serialUnavailable": "Serial send needs the active serial session",
     "serialUnavailableDesc": "Switch to a serial tab to send text or hex data here.",

@@ -220,6 +220,23 @@ impl NyaTermApp {
             )
             .child(
                 div()
+                    .debug_selector(|| "bottom-command-send-line".into())
+                    .flex_none()
+                    .child(
+                        NyaButton::new("bottom-command-send-line", "")
+                            .icon("icons/keyboard-return.svg")
+                            .variant(NyaButtonVariant::Ghost)
+                            .small()
+                            .height(px(26.))
+                            .disabled(state.line_send_disabled)
+                            .tooltip(t!("serialSend.sendCurrentLine").to_string())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.send_command_caret_line(cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
                     .debug_selector(|| "bottom-command-stop".into())
                     .flex_none()
                     .child(

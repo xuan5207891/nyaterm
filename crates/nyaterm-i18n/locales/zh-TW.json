@@ -3452,6 +3452,8 @@
     "sendMode": "傳送方式",
     "sendPartial": "部分工作階段未收到資料",
     "sendShortcut": "Ctrl/Cmd + Enter 傳送",
+    "sendCurrentLine": "傳送目前行",
+    "currentLineEmpty": "目前行為空",
     "serialData": "串列埠資料",
     "serialUnavailable": "序列埠資料傳送僅適用於目前啟用的序列埠工作階段",
     "serialUnavailableDesc": "切換到序列埠標籤頁後即可在這裡傳送文字或十六進位資料。",

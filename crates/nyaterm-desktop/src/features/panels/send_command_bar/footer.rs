@@ -1,5 +1,7 @@
 use gpui::{Context, Focusable as _, IntoElement, div, prelude::*, px, rgb};
-use nyaterm_ui::{NyaCheckbox, NyaDropdownMenu, NyaMenuItem, NyaTooltip};
+use nyaterm_ui::{
+    NyaButton, NyaButtonVariant, NyaCheckbox, NyaDropdownMenu, NyaMenuItem, NyaTooltip,
+};
 use rust_i18n::t;
 
 use super::super::send_command_compact_tip;

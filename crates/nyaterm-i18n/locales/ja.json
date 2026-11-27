@@ -3452,6 +3452,8 @@
     "sendMode": "送信モード",
     "sendPartial": "一部のセッションはデータを受信しませんでした",
     "sendShortcut": "Ctrl/Cmd + Enter で送信",
+    "sendCurrentLine": "現在の行を送信",
+    "currentLineEmpty": "現在の行は空です",
     "serialData": "シリアルデータ",
     "serialUnavailable": "シリアル送信にはアクティブなシリアルセッションが必要です",
     "serialUnavailableDesc": "シリアルタブに切り替えて、ここからテキストまたは Hex データを送信してください。",
