@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui::{App, Context, KeyDownEvent};
+use nyaterm_core::hex_document::{HexCopyFormat, format_hex};
 use nyaterm_transport::SessionKind;
 use rust_i18n::t;
 
@@ -132,10 +133,48 @@ impl NyaTermApp {
             return;
         }
 
-        let draft = self.send_command.draft_for_send(append_enter, cx);
-        let sent_draft = self.send_command.draft_for_send(false, cx);
-        let clear_after_send = self.settings.summary().ui_serial_send_clear_after_send;
+        // A selection in the composer is what gets sent; with no selection the
+        // whole draft is sent, honouring "clear after send". A selection never
+        // clears the draft, the same as the caret-line send.
+        let (draft, sent_draft, clear_after_send) = match self.send_command_selected_payload(cx) {
+            Some(selected) => {
+                let text_mode =
+                    self.send_command.view_presentation(cx).data_type == SendCommandDataType::Text;
+                let draft = if append_enter && text_mode {
+                    format!("{selected}\n")
+                } else {
+                    selected.clone()
+                };
+                (draft, selected, false)
+            }
+            None => (
+                self.send_command.draft_for_send(append_enter, cx),
+                self.send_command.draft_for_send(false, cx),
+                self.settings.summary().ui_serial_send_clear_after_send,
+            ),
+        };
         self.start_send_command_payload(draft, sent_draft, clear_after_send, cx);
+    }
+
+    /// The text or hex the composer has selected, or `None` when nothing is
+    /// selected. The selection lives in the field, so it is still there after
+    /// focus moves to the Send button.
+    pub(in crate::features) fn send_command_selected_payload(&self, cx: &App) -> Option<String> {
+        let presentation = self.send_command.view_presentation(cx);
+        match presentation.data_type {
+            SendCommandDataType::Text => {
+                let field = self.existing_text_input(self.send_command.input_id("draft"))?;
+                field.read(cx).selected_text(cx)
+            }
+            SendCommandDataType::Hex => {
+                let hex = presentation.hex.read(cx);
+                let range = hex.document().selection()?;
+                Some(format_hex(
+                    &hex.document().bytes()[range],
+                    HexCopyFormat::Hex,
+                ))
+            }
+        }
     }
 
     /// Sends the line under the text composer's caret. Only that line is sent and

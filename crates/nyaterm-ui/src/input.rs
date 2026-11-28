@@ -582,6 +582,42 @@ impl NyaInputState {
         }
     }
 
+    /// The selected text, or `None` when the selection is empty. Code editors are
+    /// not covered and return `None`.
+    pub fn selected_text(&self, cx: &App) -> Option<String> {
+        let selected = match self.state.as_ref()? {
+            ComponentState::Input(state) => state.read(cx).selected_value(),
+            ComponentState::Textarea(state) => state.read(cx).selected_value(),
+            ComponentState::Editor(_) => return None,
+        };
+        (!selected.is_empty()).then(|| selected.to_string())
+    }
+
+    /// The non-empty selection as UTF-8 byte offsets, or `None` for a collapsed
+    /// caret. Code editors are not covered and return `None`.
+    pub fn selected_byte_range(&self, cx: &App) -> Option<std::ops::Range<usize>> {
+        let range = match self.state.as_ref()? {
+            ComponentState::Input(state) => state.read(cx).selected_range(),
+            ComponentState::Textarea(state) => state.read(cx).selected_range(),
+            ComponentState::Editor(_) => return None,
+        };
+        (!range.is_empty()).then_some(range)
+    }
+
+    /// Moves the selection to `range` of the value, in UTF-8 byte offsets. Code
+    /// editors are not covered and are left unchanged.
+    pub fn set_selected_range(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        match self.state.as_ref() {
+            Some(ComponentState::Input(state)) => {
+                state.update(cx, |state, cx| state.set_selected_range(range, cx))
+            }
+            Some(ComponentState::Textarea(state)) => {
+                state.update(cx, |state, cx| state.set_selected_range(range, cx))
+            }
+            Some(ComponentState::Editor(_)) | None => {}
+        }
+    }
+
     pub fn value(&self, cx: &App) -> String {
         if let Some(state) = &self.state {
             state.value(cx)

@@ -3,9 +3,12 @@ use crate::features::NyaTermApp;
 use crate::features::file_manager::{FileManagerSeed, PaneEndpoint};
 use crate::features::panels::SendCommandTabId;
 use crate::features::test_support::{app_with_visible_local_session, editor_document};
-use crate::models::{SessionLaunchConfig, WorkspaceTabId};
+use crate::models::{BottomPanelMode, SessionLaunchConfig, WorkspaceTabId};
 use crate::test_support::{TestAppCleanup, TestConfigDir};
-use gpui::{AppContext as _, Entity, KeyDownEvent, Keystroke, TestAppContext};
+use gpui::{
+    AppContext as _, Context, Entity, IntoElement, KeyDownEvent, Keystroke, Render, TestAppContext,
+    Window, div, prelude::*, px,
+};
 use nyaterm_core::QuickCommand;
 use nyaterm_transport::{SessionManager, TelnetSessionConfig};
 use std::io::Read;
@@ -1170,6 +1173,257 @@ fn command_send_caret_line_sends_only_that_line_and_keeps_the_draft() {
             "first\nsecond\nthird"
         );
     });
+}
+
+/// Renders the workspace so the composer's text field exists, as it does in the app.
+struct ComposerWindow {
+    app: Entity<NyaTermApp>,
+}
+
+impl Render for ComposerWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = self
+            .app
+            .update(cx, |app, cx| app.workspace_view(cx).into_any_element());
+        div()
+            .w(px(1200.))
+            .h(px(760.))
+            .flex()
+            .flex_col()
+            .child(workspace)
+    }
+}
+
+#[test]
+fn command_send_sends_the_composer_selection_and_clears_only_a_whole_draft() {
+    let mut fixture = WireFixture::new(1);
+    let app = fixture.app.clone();
+    let draft = "first\nsecond\nthird";
+    // The theme and panel mode must exist before the window renders the workspace.
+    fixture.cx.update_entity(&app, |app, cx| {
+        app.sync_component_theme(cx);
+        app.set_bottom_panel_mode(BottomPanelMode::CommandSend);
+        app.set_send_command_clear_after_send(true, cx);
+        app.send_command.apply_control_input(
+            crate::send_command::SendCommandControlFocus::Interval,
+            "0".into(),
+        );
+    });
+    {
+        let window_app = app.clone();
+        let (_, cx) = fixture.cx.add_window_view(move |_, cx| {
+            cx.observe(&window_app, |_, _, cx| cx.notify()).detach();
+            ComposerWindow { app: window_app }
+        });
+        app.update(cx, |app, cx| {
+            app.apply_send_command_draft(draft.into(), cx);
+            let draft_id = app.send_command.input_id("draft");
+            app.reset_text_input(&draft_id, draft, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        let field = app
+            .read_with(cx, |app, _| {
+                app.existing_text_input(app.send_command.input_id("draft"))
+            })
+            .expect("composer input");
+        // "second" is bytes 6..12 of the draft: the selection, not the whole draft.
+        field.update(cx, |field, cx| field.set_selected_range(6..12, cx));
+        app.update(cx, |app, cx| app.send_bottom_command(false, cx));
+        cx.run_until_parked();
+        // With the caret collapsed the whole draft is sent, then cleared.
+        field.update(cx, |field, cx| field.set_selected_range(0..0, cx));
+        app.update(cx, |app, cx| app.send_bottom_command(false, cx));
+        cx.run_until_parked();
+    }
+    fixture.assert_wire(0, b"second\rfirst\rsecond\rthird\r");
+    fixture.cx.update_entity(&fixture.app, |app, cx| {
+        assert!(app.send_command.presentation(cx).draft.is_empty());
+    });
+}
+
+/// Waits for the send that just ran to reach the wire, then checks its bytes.
+/// Done before the next action because a send still in flight refuses page
+/// changes, and a second Send while it runs stops it instead.
+fn expect_wire_in_window(
+    cx: &mut gpui::VisualTestContext,
+    app: &Entity<NyaTermApp>,
+    id: &str,
+    stream: &mut TcpStream,
+    expected: &[u8],
+) {
+    // Staged chunks wait on zero-length timers, which only fire once the test
+    // clock moves; `run_until_parked` alone leaves the send waiting.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    app.update(cx, |app, _| {
+        app.write_session_protocol_response(id, b"END").unwrap();
+    });
+    let mut actual = vec![0; expected.len() + 3];
+    stream.read_exact(&mut actual).unwrap();
+    let mut expected = expected.to_vec();
+    expected.extend_from_slice(b"END");
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn command_send_follows_each_tabs_own_text_selection() {
+    let mut fixture = WireFixture::new(1);
+    let app = fixture.app.clone();
+    let id = fixture.ids[0].clone();
+    let draft = "first\nsecond\nthird";
+    fixture.cx.update_entity(&app, |app, cx| {
+        app.sync_component_theme(cx);
+        app.set_bottom_panel_mode(BottomPanelMode::CommandSend);
+        app.send_command.apply_control_input(
+            crate::send_command::SendCommandControlFocus::Interval,
+            "0".into(),
+        );
+    });
+    {
+        let window_app = app.clone();
+        let (_, cx) = fixture.cx.add_window_view(move |_, cx| {
+            cx.observe(&window_app, |_, _, cx| cx.notify()).detach();
+            ComposerWindow { app: window_app }
+        });
+        let first = app.read_with(cx, |app, _| app.send_command.active_id());
+        let first_input = app.read_with(cx, |app, _| app.send_command.input_id("draft"));
+        app.update(cx, |app, cx| {
+            app.apply_send_command_draft(draft.into(), cx);
+            app.reset_text_input(&first_input, draft, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        let field = app
+            .read_with(cx, |app, _| app.existing_text_input(&first_input))
+            .expect("composer input");
+        // Tab 1 selects "second".
+        field.update(cx, |field, cx| field.set_selected_range(6..12, cx));
+
+        // Adding a tab switches to it; tab 2 has no selection and sends its whole draft.
+        app.update(cx, |app, cx| {
+            app.send_command.add_tab(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        let second_input = app.read_with(cx, |app, _| app.send_command.input_id("draft"));
+        app.update(cx, |app, cx| {
+            app.apply_send_command_draft("alpha\nbeta".into(), cx);
+            app.reset_text_input(&second_input, "alpha\nbeta", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        app.update(cx, |app, cx| app.send_bottom_command(false, cx));
+        cx.run_until_parked();
+        let stream = &mut fixture.streams[0];
+        expect_wire_in_window(cx, &app, &id, stream, b"alpha\rbeta\r");
+
+        // Back on tab 1 its selection is still there, so sending uses it.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.select_send_tab(first, window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        assert_eq!(
+            field.read_with(cx, |field, cx| field.selected_text(cx)),
+            Some("second".to_string())
+        );
+        app.update(cx, |app, cx| app.send_bottom_command(false, cx));
+        cx.run_until_parked();
+        expect_wire_in_window(cx, &app, &id, stream, b"second\r");
+
+        // Replacing tab 1's text (as a plugin fill would) leaves no selection,
+        // so the whole draft is sent.
+        app.update(cx, |app, cx| {
+            app.apply_send_command_draft("fresh\ntext".into(), cx);
+            app.reset_text_input(&first_input, "fresh\ntext", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        app.update(cx, |app, cx| app.send_bottom_command(false, cx));
+        cx.run_until_parked();
+        expect_wire_in_window(cx, &app, &id, stream, b"fresh\rtext\r");
+    }
+}
+
+#[test]
+fn command_send_hex_selection_stays_with_its_tab() {
+    let mut fixture = WireFixture::new(1);
+    let app = fixture.app.clone();
+    let id = fixture.ids[0].clone();
+    fixture.cx.update_entity(&app, |app, cx| {
+        app.sync_component_theme(cx);
+        app.set_bottom_panel_mode(BottomPanelMode::CommandSend);
+        app.send_command.apply_control_input(
+            crate::send_command::SendCommandControlFocus::Interval,
+            "0".into(),
+        );
+        app.send_command
+            .set_data_type(crate::send_command::SendCommandDataType::Hex);
+        let hex = app.send_command.presentation(cx).hex;
+        hex.update(cx, |hex, cx| {
+            hex.set_bytes(vec![0xff, 0x0a, 0x00, 0x41], cx);
+            hex.select_range(1..3, cx);
+        });
+    });
+    {
+        let window_app = app.clone();
+        let (_, cx) = fixture.cx.add_window_view(move |_, cx| {
+            cx.observe(&window_app, |_, _, cx| cx.notify()).detach();
+            ComposerWindow { app: window_app }
+        });
+        let first = app.read_with(cx, |app, _| app.send_command.active_id());
+        app.update(cx, |app, cx| {
+            app.send_command.add_tab(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        let second_input = app.read_with(cx, |app, _| app.send_command.input_id("draft"));
+        app.update(cx, |app, cx| {
+            app.apply_send_command_draft("page2".into(), cx);
+            app.reset_text_input(&second_input, "page2", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        // The new text tab has no selection: its whole draft is sent.
+        app.update(cx, |app, cx| app.send_bottom_command(false, cx));
+        cx.run_until_parked();
+        let stream = &mut fixture.streams[0];
+        expect_wire_in_window(cx, &app, &id, stream, b"page2\r");
+
+        // The hex tab kept its selection across the tab switch.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.select_send_tab(first, window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+        app.update(cx, |app, cx| app.send_bottom_command(false, cx));
+        cx.run_until_parked();
+        expect_wire_in_window(cx, &app, &id, stream, &[0x0a, 0x00]);
+    }
+}
+
+#[test]
+fn command_send_hex_selection_sends_only_the_selected_bytes() {
+    let mut fixture = WireFixture::new(1);
+    fixture.cx.update_entity(&fixture.app, |app, cx| {
+        app.send_command
+            .set_data_type(crate::send_command::SendCommandDataType::Hex);
+        let hex = app.send_command.presentation(cx).hex;
+        hex.update(cx, |hex, cx| {
+            hex.set_bytes(vec![0xff, 0x0a, 0x00, 0x41], cx);
+            hex.select_range(1..3, cx);
+        });
+        app.send_command.apply_control_input(
+            crate::send_command::SendCommandControlFocus::Interval,
+            "0".into(),
+        );
+        app.send_bottom_command(false, cx);
+    });
+    fixture.cx.run_until_parked();
+    fixture.assert_wire(0, &[0x0a, 0x00]);
 }
 
 #[test]

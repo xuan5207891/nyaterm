@@ -2,6 +2,8 @@
 
 mod view;
 
+use std::ops::Range;
+
 use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     UniformListScrollHandle,
@@ -118,6 +120,26 @@ impl NyaHexEditorState {
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.document.select_all();
+        cx.emit(NyaHexEditorEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    /// Selects the bytes in `range`, leaving the caret at its end.
+    pub fn select_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.document.move_cursor(
+            HexCursor {
+                byte_index: range.start,
+                nibble: HexNibble::High,
+            },
+            false,
+        );
+        self.document.move_cursor(
+            HexCursor {
+                byte_index: range.end,
+                nibble: HexNibble::High,
+            },
+            true,
+        );
         cx.emit(NyaHexEditorEvent::SelectionChanged);
         cx.notify();
     }
