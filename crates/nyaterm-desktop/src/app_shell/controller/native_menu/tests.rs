@@ -344,6 +344,9 @@ fn checks_follow_current_state_and_disabled_commands_are_revalidated() {
 
 #[test]
 fn all_supported_locales_translate_native_system_menu_labels() {
+    // Translation lookups initialize the catalog on the calling thread, which
+    // needs far more stack than a test thread has; preload it on a worker first.
+    crate::preload_i18n().unwrap();
     for locale in ["en", "zh-CN", "zh-TW", "ja", "ko", "fr", "pt-BR"] {
         for key in [
             "menu.services",
