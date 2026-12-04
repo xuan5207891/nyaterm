@@ -24,7 +24,18 @@ const COMMAND_SUGGESTION_ROW_HEIGHT: f32 = 28.0;
 const COMMAND_SUGGESTION_BORDER_HEIGHT: f32 = 2.0;
 const SUGGESTION_PREVIEW_GAP: f32 = 6.0;
 const SUGGESTION_PREVIEW_MIN_HEIGHT: f32 = 32.0;
-const SUGGESTION_PREVIEW_MAX_HEIGHT: f32 = 120.0;
+const SUGGESTION_PREVIEW_MAX_HEIGHT: f32 = 240.0;
+/// A preview beside the popup needs a readable width; narrower than this the
+/// text would wrap into one word per line.
+const SUGGESTION_PREVIEW_MIN_SIDE_WIDTH: f32 = 160.0;
+/// Text metrics of the preview body (11px code font, default line height).
+/// Estimates only: they size the preview so a command wraps without scrolling.
+const SUGGESTION_PREVIEW_LINE_HEIGHT: f32 = 18.0;
+const SUGGESTION_PREVIEW_CHAR_WIDTH: f32 = 6.6;
+/// `p_2` padding on both sides of the preview body.
+const SUGGESTION_PREVIEW_BODY_PADDING: f32 = 16.0;
+/// Commands at or below this length fit the row without truncation.
+const COMMAND_SUGGESTION_PREVIEW_MIN_CHARS: usize = 48;
 
 impl NyaTermApp {
     pub(in crate::features) fn suggestion_cursor_cell_for_session(
@@ -111,6 +122,11 @@ impl NyaTermApp {
             t!("suggestions.acceptSelected"),
             t!("suggestions.dismiss")
         );
+        let preview_command = state
+            .selected_index
+            .and_then(|index| state.items.get(index))
+            .filter(|item| item.command.chars().count() > COMMAND_SUGGESTION_PREVIEW_MIN_CHARS)
+            .map(|item| item.command.clone());
         let Some(placement) = self.suggestion_overlay_position_for_session_in_bounds(
             Some(&state.session_id),
             SuggestionOverlayTarget {
@@ -124,14 +140,10 @@ impl NyaTermApp {
         ) else {
             return div().into_any_element();
         };
-        let selected_preview = state
-            .selected_index
-            .and_then(|index| state.items.get(index))
-            .filter(|item| item.command.chars().count() > 48)
-            .and_then(|item| {
-                suggestion_preview_position(placement, viewport_bounds)
-                    .map(|preview| (item.command.clone(), preview))
-            });
+        let selected_preview = preview_command.and_then(|command| {
+            suggestion_preview_position(placement, viewport_bounds, &command)
+                .map(|preview| (command, preview))
+        });
         let scroll = &self.terminal.assist.commands.scroll;
         let list_height =
             placement.height - SUGGESTION_OVERLAY_CHROME_HEIGHT - COMMAND_SUGGESTION_BORDER_HEIGHT;
@@ -342,16 +354,9 @@ impl NyaTermApp {
                         .id("command-suggestion-preview")
                         .debug_selector(|| "command-suggestion-preview".into())
                         .absolute()
-                        .map(|this| match placement.direction {
-                            SuggestionOverlayDirection::Below => this
-                                .top(px(placement.height + SUGGESTION_PREVIEW_GAP
-                                    - COMMAND_SUGGESTION_BORDER_HEIGHT / 2.0)),
-                            SuggestionOverlayDirection::Above => this
-                                .bottom(px(placement.height + SUGGESTION_PREVIEW_GAP
-                                    - COMMAND_SUGGESTION_BORDER_HEIGHT / 2.0)),
-                        })
-                        .left(px(-COMMAND_SUGGESTION_BORDER_HEIGHT / 2.0))
-                        .w(px(placement.width))
+                        .left(px(preview.x))
+                        .top(px(preview.y))
+                        .w(px(preview.width))
                         .max_h(px(preview.height))
                         .flex()
                         .flex_col()
@@ -639,33 +644,137 @@ pub(in crate::features) struct SuggestionOverlayPlacement {
     pub direction: SuggestionOverlayDirection,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::features) enum SuggestionPreviewSide {
+    Below,
+    Left,
+    Right,
+    Above,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct SuggestionPreviewPlacement {
+    side: SuggestionPreviewSide,
+    /// Offset from the popup's top-left corner, in window pixels.
+    x: f32,
+    y: f32,
+    width: f32,
     height: f32,
 }
 
+/// Height that shows the whole command wrapped in a preview of `width`, clamped to
+/// the preview's minimum and maximum. Word wrapping wastes some width, so the
+/// estimate uses 90% of the theoretical characters per line.
+fn suggestion_preview_desired_height(command: &str, width: f32) -> f32 {
+    let body_width = width - SUGGESTION_PREVIEW_BODY_PADDING - COMMAND_SUGGESTION_BORDER_HEIGHT;
+    let chars_per_line = (body_width / SUGGESTION_PREVIEW_CHAR_WIDTH * 0.9)
+        .floor()
+        .max(1.0);
+    let lines = (command.chars().count() as f32 / chars_per_line)
+        .ceil()
+        .max(1.0);
+    (lines * SUGGESTION_PREVIEW_LINE_HEIGHT
+        + SUGGESTION_PREVIEW_BODY_PADDING
+        + COMMAND_SUGGESTION_BORDER_HEIGHT)
+        .clamp(SUGGESTION_PREVIEW_MIN_HEIGHT, SUGGESTION_PREVIEW_MAX_HEIGHT)
+}
+
+/// Places the full-command preview around the popup: below it first, then to its
+/// left, then its right, and finally above it. Sides are tried before flipping on
+/// the vertical axis because the popup often fills every pixel below the input
+/// row. Prefers a side that shows the whole command, and otherwise keeps the first
+/// side with room for at least the minimum preview.
 fn suggestion_preview_position(
     placement: SuggestionOverlayPlacement,
     viewport_bounds: Bounds<Pixels>,
+    command: &str,
 ) -> Option<SuggestionPreviewPlacement> {
-    // Stay on the far side of the popup so the preview never crosses the input row.
-    let available = match placement.direction {
-        SuggestionOverlayDirection::Below => {
-            f32::from(viewport_bounds.bottom())
-                - SUGGESTION_OVERLAY_VIEWPORT_MARGIN
-                - placement.y
-                - placement.height
-                - SUGGESTION_PREVIEW_GAP
-        }
+    let margin = SUGGESTION_OVERLAY_VIEWPORT_MARGIN;
+    let gap = SUGGESTION_PREVIEW_GAP;
+    let border = COMMAND_SUGGESTION_BORDER_HEIGHT;
+    let viewport_left = f32::from(viewport_bounds.left());
+    let viewport_right = f32::from(viewport_bounds.right());
+    let viewport_top = f32::from(viewport_bounds.top());
+    let viewport_bottom = f32::from(viewport_bounds.bottom());
+    let popup_right = placement.x + placement.width;
+    let popup_bottom = placement.y + placement.height;
+    // Left and right previews sit beside the popup. Below the cursor they may run
+    // to the viewport bottom; above it they stop at the popup's lower edge so they
+    // never cover the input row.
+    let side_available = match placement.direction {
+        SuggestionOverlayDirection::Below => viewport_bottom - margin - placement.y,
+        SuggestionOverlayDirection::Above => placement.height,
+    };
+    let candidates = [
+        (
+            SuggestionPreviewSide::Below,
+            placement.width,
+            viewport_bottom - margin - popup_bottom - gap,
+        ),
+        (
+            SuggestionPreviewSide::Left,
+            placement.x - viewport_left - margin - gap,
+            side_available,
+        ),
+        (
+            SuggestionPreviewSide::Right,
+            viewport_right - margin - popup_right - gap,
+            side_available,
+        ),
+        (
+            SuggestionPreviewSide::Above,
+            placement.width,
+            placement.y - viewport_top - margin - gap,
+        ),
+    ];
+    // Try the popup's far side first so the preview never covers the input row
+    // while the popup is flipped above it.
+    let candidates = match placement.direction {
+        SuggestionOverlayDirection::Below => candidates,
         SuggestionOverlayDirection::Above => {
-            placement.y
-                - SUGGESTION_PREVIEW_GAP
-                - f32::from(viewport_bounds.top())
-                - SUGGESTION_OVERLAY_VIEWPORT_MARGIN
+            let [below, left, right, above] = candidates;
+            [above, left, right, below]
         }
     };
-    (available >= SUGGESTION_PREVIEW_MIN_HEIGHT).then_some(SuggestionPreviewPlacement {
-        height: available.min(SUGGESTION_PREVIEW_MAX_HEIGHT),
-    })
+
+    let mut fallback: Option<SuggestionPreviewPlacement> = None;
+    for (side, width, available) in candidates {
+        if matches!(
+            side,
+            SuggestionPreviewSide::Left | SuggestionPreviewSide::Right
+        ) && width < SUGGESTION_PREVIEW_MIN_SIDE_WIDTH
+        {
+            continue;
+        }
+        if available < SUGGESTION_PREVIEW_MIN_HEIGHT {
+            continue;
+        }
+        let wanted = suggestion_preview_desired_height(command, width);
+        let height = wanted.min(available).min(SUGGESTION_PREVIEW_MAX_HEIGHT);
+        if height < SUGGESTION_PREVIEW_MIN_HEIGHT {
+            continue;
+        }
+        // Offsets are relative to the popup's top-left corner. A side preview is
+        // placed fully beyond the popup's edge, not on top of it.
+        let (x, y) = match side {
+            SuggestionPreviewSide::Below => (-border / 2.0, placement.height + gap - border / 2.0),
+            SuggestionPreviewSide::Left => (-(width + gap - border / 2.0), -border / 2.0),
+            SuggestionPreviewSide::Right => (placement.width + gap - border / 2.0, -border / 2.0),
+            SuggestionPreviewSide::Above => (-border / 2.0, -(height + gap - border / 2.0)),
+        };
+        let candidate = SuggestionPreviewPlacement {
+            side,
+            x,
+            y,
+            width,
+            height,
+        };
+        if wanted <= available {
+            return Some(candidate);
+        }
+        fallback.get_or_insert(candidate);
+    }
+    fallback
 }
 
 #[derive(Clone, Copy)]
@@ -732,10 +841,11 @@ mod overlay_position_tests {
     use gpui::{Bounds, point, px, size};
 
     use super::{
-        SuggestionOverlayDirection, SuggestionOverlayGeometry, SuggestionOverlayPlacement,
-        SuggestionOverlayPolicy, SuggestionOverlayTarget, command_suggestion_desired_height,
+        SUGGESTION_PREVIEW_MAX_HEIGHT, SuggestionOverlayDirection, SuggestionOverlayGeometry,
+        SuggestionOverlayPlacement, SuggestionOverlayPolicy, SuggestionOverlayTarget,
+        SuggestionPreviewSide, command_suggestion_desired_height,
         suggestion_overlay_desired_height, suggestion_overlay_position,
-        suggestion_preview_position,
+        suggestion_preview_desired_height, suggestion_preview_position,
     };
 
     fn viewport(width: f32, height: f32) -> Bounds<gpui::Pixels> {
@@ -917,6 +1027,131 @@ mod overlay_position_tests {
     }
 
     #[test]
+    fn command_preview_sits_below_the_popup_when_that_side_has_room() {
+        let placement = command_placement((1024.0, 1100.0), (17, 4), 3).unwrap();
+        let preview =
+            suggestion_preview_position(placement, viewport(1024., 1100.), &"x".repeat(150))
+                .unwrap();
+        assert_eq!(preview.side, SuggestionPreviewSide::Below);
+        assert_eq!(preview.width, 380.0);
+        assert_eq!(preview.height, 90.0);
+        assert_eq!(preview.x, -1.0);
+        assert_eq!(
+            preview.y,
+            placement.height + super::SUGGESTION_PREVIEW_GAP - 1.0
+        );
+    }
+
+    #[test]
+    fn command_preview_moves_right_of_the_popup_when_below_is_full() {
+        // The popup takes every pixel below the input row, but the window is wide.
+        let placement = command_placement((1024.0, 650.0), (17, 4), 12).unwrap();
+        let preview =
+            suggestion_preview_position(placement, viewport(1024., 650.), &"x".repeat(150))
+                .unwrap();
+        assert_eq!(preview.side, SuggestionPreviewSide::Right);
+        assert_eq!(
+            preview.x,
+            placement.width + super::SUGGESTION_PREVIEW_GAP - 1.0
+        );
+        assert_eq!(preview.height, 72.0);
+    }
+
+    #[test]
+    fn command_preview_falls_back_above_a_popup_near_the_window_bottom() {
+        // The popup flipped above the cursor with almost no room above it, so the
+        // preview takes the space beside it rather than covering the input row.
+        let placement = command_placement((1024.0, 622.0), (26, 4), 12).unwrap();
+        let preview =
+            suggestion_preview_position(placement, viewport(1024., 622.), &"x".repeat(150))
+                .unwrap();
+        assert_eq!(preview.side, SuggestionPreviewSide::Right);
+        assert_eq!(
+            preview.x,
+            placement.width + super::SUGGESTION_PREVIEW_GAP - 1.0
+        );
+        assert!(preview.y + placement.y + preview.height <= 622.0 - 8.0);
+    }
+
+    #[test]
+    fn command_preview_moves_left_of_the_popup_without_covering_it() {
+        // No room below and too little to the right, but the popup leaves a wide
+        // band on its left.
+        let placement = SuggestionOverlayPlacement {
+            x: 500.0,
+            y: 100.0,
+            width: 380.0,
+            height: 272.0,
+            direction: SuggestionOverlayDirection::Below,
+        };
+        let preview =
+            suggestion_preview_position(placement, viewport(1024., 410.), &"x".repeat(150))
+                .unwrap();
+        assert_eq!(preview.side, SuggestionPreviewSide::Left);
+        // Right edge just left of the popup, left edge inside the window margin.
+        assert!(placement.x + preview.x + preview.width <= placement.x - 5.0);
+        assert!(placement.x + preview.x >= 8.0);
+        assert!(preview.x < 0.0);
+    }
+
+    #[test]
+    fn command_preview_shrinks_on_the_only_side_with_any_room() {
+        // A long command needs 240px, but only 86px stands above the popup, so
+        // the preview takes that space and scrolls the rest.
+        let placement = SuggestionOverlayPlacement {
+            x: 8.0,
+            y: 100.0,
+            width: 380.0,
+            height: 280.0,
+            direction: SuggestionOverlayDirection::Below,
+        };
+        let preview =
+            suggestion_preview_position(placement, viewport(420., 400.), &"x".repeat(3000))
+                .unwrap();
+        assert_eq!(preview.side, SuggestionPreviewSide::Above);
+        assert_eq!(preview.height, 86.0);
+    }
+
+    #[test]
+    fn command_preview_is_skipped_when_no_side_has_room() {
+        // A tall popup in a short window leaves nothing below it, beside it, or
+        // above it.
+        let placement = SuggestionOverlayPlacement {
+            x: 8.0,
+            y: 30.0,
+            width: 380.0,
+            height: 240.0,
+            direction: SuggestionOverlayDirection::Above,
+        };
+        assert!(
+            suggestion_preview_position(placement, viewport(420., 300.), &"x".repeat(100))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn command_preview_height_fits_the_whole_wrapped_command() {
+        // 380px popup: 362px of text, about 49 characters per line at 90% fill.
+        assert_eq!(
+            suggestion_preview_desired_height(&"x".repeat(49), 380.0),
+            36.0
+        );
+        assert_eq!(
+            suggestion_preview_desired_height(&"x".repeat(50), 380.0),
+            54.0
+        );
+        assert_eq!(
+            suggestion_preview_desired_height(&"x".repeat(150), 380.0),
+            90.0
+        );
+        // Very long commands are capped; the body scrolls beyond the cap.
+        assert_eq!(
+            suggestion_preview_desired_height(&"x".repeat(2000), 380.0),
+            SUGGESTION_PREVIEW_MAX_HEIGHT
+        );
+    }
+
+    #[test]
     fn command_overlay_flips_only_below_minimum_height() {
         let at_minimum = command_placement((1024.0, 622.0), (26, 4), 12).unwrap();
         assert_eq!(at_minimum.height, 78.0);
@@ -991,7 +1226,12 @@ mod overlay_position_tests {
         assert_eq!(placement.height, 171.);
         assert_eq!(placement.y + placement.height, 572.);
         assert_eq!(placement.x + placement.width, 772.);
-        assert!(suggestion_preview_position(placement, visible).is_none());
+        // No room below, but the popup leaves a wide band on its left.
+        let preview =
+            suggestion_preview_position(placement, visible, &"x".repeat(150)).expect("room left");
+        assert_eq!(preview.side, SuggestionPreviewSide::Left);
+        assert!(placement.x + preview.x + preview.width <= placement.x - 5.0);
+        assert!(placement.x + preview.x >= 28.0);
     }
 
     #[test]
@@ -1018,7 +1258,7 @@ mod overlay_position_tests {
         assert_eq!(placement.direction, SuggestionOverlayDirection::Above);
         assert_eq!(placement.x + placement.width, 772.);
         assert_eq!(placement.y + placement.height, 489.);
-        let preview = suggestion_preview_position(placement, visible).unwrap();
+        let preview = suggestion_preview_position(placement, visible, &"x".repeat(150)).unwrap();
         assert!(placement.y - super::SUGGESTION_PREVIEW_GAP - preview.height >= 28.);
 
         let narrow = SuggestionOverlayGeometry {
@@ -1050,35 +1290,6 @@ mod overlay_position_tests {
         assert_eq!(command_suggestion_desired_height(12), 272.0);
     }
 
-    #[test]
-    fn command_preview_uses_only_space_beyond_the_popup_and_caps_height() {
-        let mut placement = command_placement((1024.0, 768.0), (2, 4), 3).unwrap();
-        assert_eq!(
-            suggestion_preview_position(placement, viewport(1024., 768.))
-                .unwrap()
-                .height,
-            120.0
-        );
-        // 32px after the 6px gap is the minimum useful preview size.
-        let bottom = placement.y + placement.height;
-        assert_eq!(
-            suggestion_preview_position(placement, viewport(1024., bottom + 46.0))
-                .unwrap()
-                .height,
-            32.0
-        );
-        assert!(suggestion_preview_position(placement, viewport(1024., bottom + 45.0)).is_none());
-        placement.direction = SuggestionOverlayDirection::Above;
-        placement.y = 46.0;
-        assert_eq!(
-            suggestion_preview_position(placement, viewport(1024., 768.))
-                .unwrap()
-                .height,
-            32.0
-        );
-        placement.y = 45.0;
-        assert!(suggestion_preview_position(placement, viewport(1024., 768.)).is_none());
-    }
     #[test]
     fn whole_candidate_types_keep_their_presentation_without_legacy_descriptions() {
         use super::completion_suggestion_item;

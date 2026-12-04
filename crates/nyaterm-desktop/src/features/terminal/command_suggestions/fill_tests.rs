@@ -1205,30 +1205,53 @@ fn long_command_preview_stays_beyond_popup_and_inside_narrow_window() {
         let view = app.terminal.view.views.get_mut(id).unwrap();
         Arc::make_mut(view.frame_snapshot.as_mut().unwrap())
             .cursor
-            .row = 20;
-        set_popup_space(app, id, 300., 300.);
+            .row = 2;
     });
     let app = f.app.clone();
     let id = f.id.clone();
     let (_, cx) = f.cx.add_window_view(|_, _| PopupView(app.clone()));
-    for (space_below, above) in [(300., false), (0., true)] {
-        cx.update(|_, cx| app.update(cx, |app, _| set_popup_space(app, &id, 300., space_below)));
-        draw_popup(&app, cx);
-        let menu = cx.debug_bounds("command-suggestions-overlay").unwrap();
-        let preview = cx.debug_bounds("command-suggestion-preview").unwrap();
-        let (_, height) = app.read_with(cx, |app, _| app.shell.viewport_size());
-        assert_eq!(menu.size.width, gpui::px(284.));
-        assert_eq!(preview.size.width, menu.size.width);
-        assert!(preview.size.height <= gpui::px(120.));
-        assert!(preview.top() >= gpui::px(8.));
-        assert!(preview.bottom() <= gpui::px(height - 8.));
-        if above {
-            assert!(preview.bottom() <= menu.top() - gpui::px(6.));
-        } else {
-            assert!(preview.top() >= menu.bottom() + gpui::px(6.));
-        }
-    }
-    cx.update(|_, cx| app.update(cx, |app, _| set_popup_space(app, &id, 300., 100.)));
+
+    // Room below: the preview sits under the popup and shows the whole command.
+    cx.update(|_, cx| app.update(cx, |app, _| set_popup_space(app, &id, 1024., 600.)));
+    draw_popup(&app, cx);
+    let menu = cx.debug_bounds("command-suggestions-overlay").unwrap();
+    let preview = cx.debug_bounds("command-suggestion-preview").unwrap();
+    assert_eq!(menu.size.width, gpui::px(380.));
+    assert_eq!(preview.size.width, menu.size.width);
+    assert_eq!(preview.size.height, gpui::px(240.));
+    assert!(preview.top() > menu.bottom());
+    assert!(preview.top() <= menu.bottom() + gpui::px(6.));
+
+    // No room below and little above: the preview moves beside the popup
+    // instead of hiding.
+    cx.update(|_, cx| {
+        app.update(cx, |app, _| {
+            let view = app.terminal.view.views.get_mut(&id).unwrap();
+            Arc::make_mut(view.frame_snapshot.as_mut().unwrap())
+                .cursor
+                .row = 6;
+            set_popup_space(app, &id, 1024., 0.);
+        })
+    });
+    draw_popup(&app, cx);
+    let menu = cx.debug_bounds("command-suggestions-overlay").unwrap();
+    let preview = cx.debug_bounds("command-suggestion-preview").unwrap();
+    assert_eq!(menu.size.width, gpui::px(380.));
+    // Beside the popup, across the gap; the border offset rounds to a pixel.
+    assert!(preview.left() >= menu.right());
+    assert!(preview.left() <= menu.right() + gpui::px(6.));
+    assert!(preview.size.height >= gpui::px(32.));
+
+    // A narrow window has no room below, beside, or above: no preview.
+    cx.update(|_, cx| {
+        app.update(cx, |app, _| {
+            let view = app.terminal.view.views.get_mut(&id).unwrap();
+            Arc::make_mut(view.frame_snapshot.as_mut().unwrap())
+                .cursor
+                .row = 0;
+            set_popup_space(app, &id, 300., 100.);
+        })
+    });
     draw_popup(&app, cx);
     assert!(cx.debug_bounds("command-suggestion-preview").is_none());
 }
