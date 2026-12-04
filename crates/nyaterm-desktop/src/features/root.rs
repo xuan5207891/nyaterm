@@ -1189,6 +1189,7 @@ impl NyaTermApp {
                     "command-suggestions",
                     self.command_suggestions_overlay(
                         nyaterm_ui::overlay::window_overlay_bounds(window),
+                        window,
                         cx,
                     ),
                 ))
