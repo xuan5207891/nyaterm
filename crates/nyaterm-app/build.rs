@@ -28,7 +28,7 @@ fn compile_windows_resources() {
         .map_or((without_build, None), |(release, pre)| (release, Some(pre)));
     let revision = prerelease
         .and_then(|pre| pre.rsplit('.').next())
-        .filter(|part| part.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
         .unwrap_or("0");
     let numeric: Vec<u16> = release
         .split('.')

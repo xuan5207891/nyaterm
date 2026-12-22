@@ -64,6 +64,31 @@ class WindowsMsiTests(unittest.TestCase):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 package_native.windows_msi_version(version)
 
+    def test_release_verification_honors_windows_package_type(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            portable = root / "NyaTerm_2.0.0_windows_x64_portable.zip"
+            portable.write_bytes(b"fixture" * 200)
+            unrelated = root / "notes.txt"
+            unrelated.write_text("keep")
+            with (
+                mock.patch.object(verify_native_package, "verify_windows_portable") as verify_portable,
+                mock.patch.object(verify_native_package, "verify_windows_installer") as verify_installer,
+                mock.patch.object(verify_native_package, "verify_windows_msi") as verify_msi,
+            ):
+                summary = verify_native_package.verify_release(
+                    root,
+                    "x86_64-pc-windows-msvc",
+                    "2.0.0",
+                    windows_package_type="portable",
+                )
+            verify_portable.assert_called_once()
+            verify_installer.assert_not_called()
+            verify_msi.assert_not_called()
+            self.assertEqual(
+                summary["artifacts"], ["NyaTerm_2.0.0_windows_x64_portable.zip"]
+            )
+
     def test_wix_version_is_pinned_and_checked(self) -> None:
         with mock.patch.object(windows_msi.shutil, "which", return_value="wix"):
             for version, accepted in (("6.0.2+commit\n", True), ("7.0.0\n", False)):
